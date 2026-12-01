@@ -202,7 +202,7 @@ def fetch_kyobo_book_info(title: str) -> dict | None:
 def fetch_kyobo_book_detail(href: str) -> dict | None:
     """교보문고 상세 페이지 링크(product.kyobobook.co.kr/detail/...)에서 도서 정보 수집.
 
-    수집 항목: 썸네일, 도서명, 부제, 저자, 출판사, 출판 연도, 설명, 목차.
+    수집 항목: 썸네일, 도서명, 부제, 판차, 저자, 출판사, 출판 연도, 설명, 목차.
     목차는 도서에 따라 교보문고에 데이터가 없을 수 있어 없으면 생략한다.
     """
     try:
@@ -212,17 +212,39 @@ def fetch_kyobo_book_detail(href: str) -> dict | None:
 
         result: dict = {}
 
-        # 도서명
-        title_tag = soup.select_one(".prod_title")
+        # 도서명 — 상단 타이틀 영역의 <h1>
+        # (#bookSimpleIntro 는 책소개 첫 줄이므로 도서명/부제로 쓰지 않는다)
+        title_tag = soup.select_one("h1") or soup.select_one(".prod_title")
         if title_tag:
-            result["title"] = title_tag.get_text(strip=True)
+            title_text = title_tag.get_text(" ", strip=True)
+            if title_text:
+                result["title"] = title_text
+        if not result.get("title"):
+            og_alt = soup.select_one('meta[property="og:image:alt"]')
+            if og_alt and og_alt.get("content", "").strip():
+                result["title"] = og_alt["content"].strip()
 
-        # 부제(간단 소개 문구)
-        subtitle_tag = soup.select_one("#bookSimpleIntro")
-        if subtitle_tag:
-            subtitle_text = subtitle_tag.get_text(strip=True)
-            if subtitle_text:
-                result["subtitle"] = subtitle_text
+        # 부제·판차 — <h1> 바로 다음 형제 <p>
+        #   span.font-medium      → 부제
+        #   span.text-gray-800 (그 외) → 판차 정보 ("2 판" 등)
+        if title_tag and title_tag.name == "h1":
+            subtitle_p = title_tag.find_next_sibling("p")
+            if subtitle_p:
+                subtitle_parts, edition_parts = [], []
+                for span in subtitle_p.select("span.text-gray-800"):
+                    text = span.get_text(" ", strip=True)
+                    if not text:
+                        continue
+                    if "font-medium" in span.get("class", []):
+                        subtitle_parts.append(text)
+                    else:
+                        edition_parts.append(text)
+                if subtitle_parts:
+                    result["subtitle"] = " ".join(subtitle_parts)
+                if edition_parts:
+                    # "2 판" → "2판" (기존 데이터 형식에 맞춤)
+                    edition = re.sub(r"(\d)\s+(판|권|편)", r"\1\2", " ".join(edition_parts))
+                    result["edition"] = edition
 
         # 저자/역자 — 여러 명인 경우 쉼표로 연결
         author_info = soup.select_one("#author-info")
