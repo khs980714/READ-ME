@@ -3,8 +3,8 @@ from . import views
 
 app_name = "chat"
 
+# 프로토타입 단계: 챗봇 페이지만 노출합니다.
+# (기존 send_message / stream_message API는 feature/AI-Search 브랜치에서 연동 예정)
 urlpatterns = [
-    path("", views.chat_page, name="page"),
-    path("api/message/", views.send_message, name="send_message"),
-    path("api/message/stream/", views.stream_message, name="stream_message"),
+    path("", views.chatbot_page, name="page"),
 ]

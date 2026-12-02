@@ -13,6 +13,7 @@
 </head>
 <body class="{% block body_class %}{% endblock %}">
 
+  {% block site_chrome_top %}
   <!-- ── Top Bar ─────────────────────────────────────────── -->
   <header class="topbar">
     <a href="{% url 'books:list' %}" class="logo">READ<span>:</span>ME</a>
@@ -26,6 +27,7 @@
 
       <ul class="nav-links">
         <li><a href="{% url 'books:list' %}" class="{% if request.resolver_match.app_name == 'books' and request.resolver_match.url_name == 'list' %}active{% endif %}">도서 목록</a></li>
+        <li><a href="{% url 'chat:page' %}" class="{% if request.resolver_match.app_name == 'chat' %}active{% endif %}">AI 챗봇</a></li>
         {% if user.is_staff %}
         <li><a href="{% url 'books:stats' %}" class="{% if request.resolver_match.url_name == 'stats' %}active{% endif %}">통계</a></li>
         <li><a href="{% url 'books:manage' %}" class="{% if request.resolver_match.app_name == 'books' and request.resolver_match.url_name in 'manage,add,edit' %}active{% endif %}">도서 관리</a></li>
@@ -44,16 +46,19 @@
       </div>
     </div>
   </nav>
+  {% endblock %}
 
   <!-- ── Main ────────────────────────────────────────────── -->
   <main class="main-content">
     {% block content %}{% endblock %}
   </main>
 
+  {% block site_chrome_bottom %}
   <!-- ── Footer ──────────────────────────────────────────── -->
   <footer class="footer">
     <p>© 2025 READ:ME</p>
   </footer>
+  {% endblock %}
 
   <!-- ── 유휴 타임아웃 (관리자 로그인 시) ──────────────────── -->
   {% if user.is_authenticated %}
@@ -137,6 +142,7 @@
   </script>
   {% endif %}
 
+  {% block scroll_top %}
   <!-- ── 맨 위로 버튼 ────────────────────────────────────────── -->
   <button id="scrollTopBtn" class="scroll-top-btn" aria-label="맨 위로">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -154,6 +160,7 @@
       });
     })();
   </script>
+  {% endblock %}
 
   {% block extra_js %}{% endblock %}
 </body>

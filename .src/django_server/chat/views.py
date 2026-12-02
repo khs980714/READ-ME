@@ -50,6 +50,15 @@ def _prepare_user_message(request):
     return session, user_msg, user_content
 
 
+def chatbot_page(request):
+    """AI 챗봇 프로토타입 페이지.
+
+    채팅 목록·메시지는 브라우저 localStorage에 저장하며,
+    응답은 고정 문구("안녕하세요.")를 반환합니다.
+    """
+    return render(request, "chat/chatbot.html")
+
+
 def chat_page(request):
     # 페이지 로드 시 항상 새 세션을 생성합니다.
     # httponly 쿠키는 JS에서 삭제할 수 없으므로, 세션 갱신은 서버에서 처리합니다.
