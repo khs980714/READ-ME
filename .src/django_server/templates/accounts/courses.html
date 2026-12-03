@@ -87,7 +87,7 @@
   <form method="post" class="add-form">
     {% csrf_token %}
     <input type="hidden" name="action" value="add">
-    <input type="text" name="name" class="text-input" maxlength="50" placeholder="새 교육과정명 (예: AI 오케스트레이션)" required aria-label="새 교육과정명">
+    <input type="text" name="name" class="text-input" maxlength="50" placeholder="새 교육과정명" required aria-label="새 교육과정명">
     <button type="submit" class="btn-sm">추가</button>
   </form>
 </div>

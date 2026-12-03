@@ -69,6 +69,21 @@
       </div>
     </div>
   </nav>
+  <script>
+    /* 좁은 화면에서 로그인 영역이 메뉴 아래 줄로 내려가면 두 줄 모두 가운데 정렬 */
+    (function () {
+      const inner = document.querySelector(".navbar-inner");
+      const links = inner && inner.querySelector(".nav-links");
+      const right = inner && inner.querySelector(".nav-right");
+      if (!links || !right) return;
+      function sync() {
+        inner.classList.remove("is-wrapped");
+        inner.classList.toggle("is-wrapped", right.offsetTop > links.offsetTop);
+      }
+      new ResizeObserver(sync).observe(inner);
+      sync();
+    })();
+  </script>
   {% endblock %}
 
   <!-- ── Main ────────────────────────────────────────────── -->

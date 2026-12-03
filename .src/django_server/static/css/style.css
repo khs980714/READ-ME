@@ -741,3 +741,6 @@ button { cursor: pointer; font-family: inherit; }
   .navbar-inner { min-width: 0; column-gap: 8px; }
   .nav-right { min-height: 44px; }
 }
+/* 줄바꿈이 일어난 상태(base.html 스크립트가 .is-wrapped 부여): 메뉴 줄·로그인 줄 모두 가운데 정렬 */
+.navbar-inner.is-wrapped { justify-content: center; }
+.navbar-inner.is-wrapped .nav-right { margin-left: 0; justify-content: center; }
