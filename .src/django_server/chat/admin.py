@@ -11,8 +11,10 @@ class ChatMessageInline(admin.TabularInline):
 
 @admin.register(ChatSession)
 class ChatSessionAdmin(admin.ModelAdmin):
-    list_display = ("id", "created_at", "last_active_at")
-    readonly_fields = ("id", "created_at", "last_active_at")
+    list_display = ("id", "title", "user", "anon_key", "created_at", "last_active_at")
+    list_filter = (("user", admin.EmptyFieldListFilter),)
+    search_fields = ("title", "user__username")
+    readonly_fields = ("id", "user", "anon_key", "created_at", "last_active_at")
     inlines = [ChatMessageInline]
 
 

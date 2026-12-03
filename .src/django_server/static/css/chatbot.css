@@ -311,3 +311,26 @@
   .cb-input-wrap { padding: 10px 16px 16px; }
   .cb-bubble { max-width: 85%; }
 }
+
+/* ── 세션 개수 · 보관 안내 · 알림 ───────────────────────────── */
+.cb-session-count { font-weight: 500; margin-left: 2px; }
+
+.cb-retention-note {
+  margin: 0 2px 10px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.cb-retention-note a { color: var(--primary); font-weight: 600; text-decoration: underline; }
+
+.cb-notice {
+  max-width: 820px;
+  margin: 0 auto 8px;
+  padding: 8px 12px;
+  font-size: 0.82rem;
+  color: var(--red);
+  background: rgba(229, 62, 62, .06);
+  border: 1px solid rgba(229, 62, 62, .2);
+  border-radius: 8px;
+}
+.cb-notice[hidden] { display: none; }

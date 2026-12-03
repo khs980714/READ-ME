@@ -41,6 +41,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
+from accounts.roles import manager_required
 from books.models import (
     Author,
     Book,
@@ -105,14 +106,8 @@ _cancel_flags: dict[str, threading.Event] = {}
 _cancel_flags_lock = threading.Lock()
 
 
-def _staff_required(view_func):
-    """관리자가 아니면 메인 페이지로 리다이렉트."""
-    def wrapper(request, *args, **kwargs):
-        if not request.user.is_authenticated or not request.user.is_staff:
-            return redirect("books:list")
-        return view_func(request, *args, **kwargs)
-    wrapper.__name__ = view_func.__name__
-    return wrapper
+# 매니저 이상(매니저·관리자)만 접근 — 역할 정의는 accounts/roles.py
+_staff_required = manager_required
 
 
 def _register_cancel(job_id: str) -> threading.Event:

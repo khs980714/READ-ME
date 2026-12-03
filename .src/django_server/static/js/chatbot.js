@@ -1,55 +1,82 @@
 /* ============================================================
-   READ:ME — AI 챗봇 (프로토타입)
-   - 채팅 세션/메시지는 localStorage에 저장
-   - 어떤 메시지에도 "안녕하세요."로 응답
+   READ:ME — AI 챗봇
+   - 채팅 세션/메시지는 서버(DB)에 저장 (/chat/api/...)
+     · 로그인: 계정 기준, 마지막 대화 후 6개월 보존
+     · 비로그인: 익명 쿠키 기준, 마지막 대화 후 24시간 보존
+   - 소유자당 세션 최대 N개 (서버가 409 session_limit 반환)
+   - 응답은 LLM 연동 전까지 서버의 고정 문구
    ============================================================ */
 (function () {
   "use strict";
 
-  const STORAGE_KEY = "readme_chatbot_sessions";
-  const ACTIVE_KEY = "readme_chatbot_active";
-  const PROTOTYPE_REPLY = "안녕하세요.";
-  const TITLE_MAX = 30;
+  const LEGACY_STORAGE_KEYS = ["readme_chatbot_sessions", "readme_chatbot_active"];
+  const ACTIVE_KEY = "readme_chatbot_active";   // sessionStorage: 탭 안에서 마지막으로 보던 세션
 
   const layout = document.getElementById("cbLayout");
   const listEl = document.getElementById("cbSessionList");
   const emptyEl = document.getElementById("cbSessionEmpty");
+  const countEl = document.getElementById("cbSessionCount");
+  const noticeEl = document.getElementById("cbNotice");
   const messagesEl = document.getElementById("cbMessages");
   const welcomeEl = document.getElementById("cbWelcome");
   const form = document.getElementById("cbForm");
   const input = document.getElementById("cbInput");
   const sendBtn = document.getElementById("cbSend");
 
-  // ── 저장소 ────────────────────────────────────────────────
-  function load(key, fallback) {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw ? JSON.parse(raw) : fallback;
-    } catch (e) {
-      return fallback;
-    }
-  }
-  function save() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
-      if (activeId) localStorage.setItem(ACTIVE_KEY, activeId);
-      else localStorage.removeItem(ACTIVE_KEY);
-    } catch (e) { /* 저장 불가 환경(시크릿 모드 등)은 메모리로만 동작 */ }
-  }
+  const API_BASE = layout.dataset.apiBase;       // "/chat/api/sessions/"
+  const CSRF = layout.dataset.csrf;
 
-  let sessions = load(STORAGE_KEY, []);       // [{id, title, messages:[{role, content}], updatedAt}]
+  let limit = parseInt(layout.dataset.limit, 10) || 5;
+  let sessions = [];        // [{id, title, last_active_at}] — 최신순
   let activeId = null;
-  try { activeId = localStorage.getItem(ACTIVE_KEY); } catch (e) { /* noop */ }
-  if (!sessions.some((s) => s.id === activeId)) activeId = null;
+  let messages = [];        // 활성 세션의 [{role, content}]
   let pending = false;
 
-  function newId() {
-    return (window.crypto && crypto.randomUUID)
-      ? crypto.randomUUID()
-      : Date.now().toString(36) + Math.random().toString(36).slice(2);
+  // 이전 버전(localStorage 저장)의 잔여 데이터 정리 — 서버로 이관하지 않음
+  try { LEGACY_STORAGE_KEYS.forEach((k) => localStorage.removeItem(k)); } catch (e) { /* noop */ }
+
+  // ── API ───────────────────────────────────────────────────
+  async function api(path, options) {
+    const opts = Object.assign({ credentials: "same-origin", headers: {} }, options || {});
+    if (opts.method && opts.method !== "GET") {
+      opts.headers["X-CSRFToken"] = CSRF;
+      if (opts.body) opts.headers["Content-Type"] = "application/json";
+    }
+    const res = await fetch(API_BASE + path, opts);
+    let data = null;
+    if (res.status !== 204) {
+      try { data = await res.json(); } catch (e) { data = null; }
+    }
+    return { ok: res.ok, status: res.status, data: data };
   }
-  function activeSession() {
-    return sessions.find((s) => s.id === activeId) || null;
+
+  function uuidv4() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
+  }
+
+  function rememberActive() {
+    try {
+      if (activeId) sessionStorage.setItem(ACTIVE_KEY, activeId);
+      else sessionStorage.removeItem(ACTIVE_KEY);
+    } catch (e) { /* noop */ }
+  }
+
+  // ── 안내 문구 ─────────────────────────────────────────────
+  function showNotice(text) {
+    noticeEl.textContent = text;
+    noticeEl.hidden = false;
+  }
+  function hideNotice() {
+    noticeEl.hidden = true;
+    noticeEl.textContent = "";
+  }
+  function limitMessage() {
+    return "채팅은 최대 " + limit + "개까지 만들 수 있어요. 기존 채팅을 삭제해 주세요.";
   }
 
   // ── 렌더링 ────────────────────────────────────────────────
@@ -60,16 +87,15 @@
 
   function renderSessions() {
     listEl.innerHTML = "";
-    const sorted = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
-    sorted.forEach((s) => {
+    sessions.forEach((s) => {
       const li = document.createElement("li");
       li.className = "cb-session" + (s.id === activeId ? " active" : "");
 
       const titleBtn = document.createElement("button");
       titleBtn.type = "button";
       titleBtn.className = "cb-session-title";
-      titleBtn.textContent = s.title;
-      titleBtn.title = s.title;
+      titleBtn.textContent = s.title || "새 채팅";
+      titleBtn.title = s.title || "";
       titleBtn.addEventListener("click", () => selectSession(s.id));
 
       const delBtn = document.createElement("button");
@@ -86,6 +112,7 @@
       listEl.appendChild(li);
     });
     emptyEl.hidden = sessions.length > 0;
+    countEl.textContent = "(" + sessions.length + "/" + limit + ")";
   }
 
   function appendMessage(role, content) {
@@ -101,10 +128,8 @@
 
   function renderMessages() {
     messagesEl.querySelectorAll(".cb-msg").forEach((el) => el.remove());
-    const s = activeSession();
-    const msgs = s ? s.messages : [];
-    welcomeEl.hidden = msgs.length > 0;
-    msgs.forEach((m) => appendMessage(m.role, m.content));
+    welcomeEl.hidden = messages.length > 0;
+    messages.forEach((m) => appendMessage(m.role, m.content));
     scrollToBottom();
   }
 
@@ -113,10 +138,35 @@
   }
 
   // ── 세션 조작 ─────────────────────────────────────────────
-  function selectSession(id) {
+  async function loadSessions() {
+    const res = await api("");
+    if (!res.ok || !res.data) {
+      showNotice("채팅 목록을 불러오지 못했어요. 새로고침해 주세요.");
+      return;
+    }
+    sessions = res.data.sessions;
+    limit = res.data.limit || limit;
+    renderSessions();
+  }
+
+  async function selectSession(id) {
     if (pending) return;
+    hideNotice();
+    const res = await api(id + "/");
+    if (!res.ok) {
+      // 만료(24시간/6개월)되었거나 삭제된 세션
+      sessions = sessions.filter((s) => s.id !== id);
+      if (activeId === id) activeId = null;
+      messages = [];
+      rememberActive();
+      renderSessions();
+      renderMessages();
+      showNotice("채팅을 찾을 수 없어요. 보존 기간이 지나 삭제되었을 수 있어요.");
+      return;
+    }
     activeId = id;
-    save();
+    messages = res.data.messages;
+    rememberActive();
     renderSessions();
     renderMessages();
     closeSidebar();
@@ -125,65 +175,105 @@
 
   function startNewChat() {
     if (pending) return;
-    // 빈 세션은 목록에 만들지 않고, 첫 메시지 전송 시 생성
+    // 빈 세션은 만들지 않고, 첫 메시지 전송 시 서버에 생성
     activeId = null;
-    save();
+    messages = [];
+    rememberActive();
     renderSessions();
     renderMessages();
     closeSidebar();
+    if (sessions.length >= limit) showNotice(limitMessage());
+    else hideNotice();
     input.focus();
   }
 
-  function deleteSession(id) {
+  async function deleteSession(id) {
     if (pending && id === activeId) return;
+    const res = await api(id + "/", { method: "DELETE" });
+    if (!res.ok && res.status !== 404) {
+      showNotice("채팅을 삭제하지 못했어요. 잠시 후 다시 시도해 주세요.");
+      return;
+    }
     sessions = sessions.filter((s) => s.id !== id);
-    if (id === activeId) activeId = null;
-    save();
+    if (id === activeId) {
+      activeId = null;
+      messages = [];
+      rememberActive();
+      renderMessages();
+    }
     renderSessions();
-    renderMessages();
+    hideNotice();
+  }
+
+  function upsertSession(s) {
+    sessions = [s].concat(sessions.filter((x) => x.id !== s.id));
   }
 
   // ── 메시지 전송 ───────────────────────────────────────────
-  function sendMessage(text) {
-    let s = activeSession();
-    if (!s) {
-      s = {
-        id: newId(),
-        title: text.length > TITLE_MAX ? text.slice(0, TITLE_MAX) + "…" : text,
-        messages: [],
-        updatedAt: Date.now(),
-      };
-      sessions.push(s);
-      activeId = s.id;
+  async function sendMessage(text) {
+    const isNew = !activeId;
+    if (isNew && sessions.length >= limit) {
+      showNotice(limitMessage());
+      input.value = text;
+      autoResize();
+      updateSendState();
+      return;
     }
-    s.messages.push({ role: "user", content: text });
-    s.updatedAt = Date.now();
-    save();
-    renderSessions();
+    hideNotice();
+    const sessionId = activeId || uuidv4();
 
     welcomeEl.hidden = true;
-    appendMessage("user", text);
+    const userWrap = appendMessage("user", text).parentElement;
 
-    // 응답 대기 표시 (프로토타입: 고정 응답)
     pending = true;
     updateSendState();
     const bubble = appendMessage("assistant", "");
     bubble.innerHTML = '<span class="cb-typing"><span></span><span></span><span></span></span>';
     scrollToBottom();
 
-    const sessionId = s.id;
-    setTimeout(() => {
-      bubble.textContent = PROTOTYPE_REPLY;
-      const target = sessions.find((x) => x.id === sessionId);
-      if (target) {
-        target.messages.push({ role: "assistant", content: PROTOTYPE_REPLY });
-        target.updatedAt = Date.now();
-        save();
+    let res;
+    try {
+      res = await api(sessionId + "/messages/", {
+        method: "POST",
+        body: JSON.stringify({ message: text }),
+      });
+    } catch (e) {
+      res = { ok: false, status: 0, data: null };
+    }
+
+    pending = false;
+
+    if (res.ok && res.data) {
+      bubble.textContent = res.data.reply.content;
+      activeId = res.data.session.id;
+      messages.push({ role: "user", content: text }, res.data.reply);
+      upsertSession(res.data.session);
+      rememberActive();
+      renderSessions();
+    } else {
+      // 실패: 보낸 말풍선을 되돌리고 입력창에 원문 복구
+      bubble.parentElement.remove();
+      userWrap.remove();
+      welcomeEl.hidden = messages.length > 0;
+      input.value = text;
+      autoResize();
+      const err = res.data || {};
+      if (err.error === "session_limit") {
+        limit = err.limit || limit;
+        showNotice(err.message || limitMessage());
+        loadSessions();
+      } else if (res.status === 404) {
+        showNotice("채팅을 찾을 수 없어요. 새 채팅에서 다시 시도해 주세요.");
+        loadSessions();
+        activeId = null;
+        messages = [];
+        rememberActive();
+      } else {
+        showNotice(err.message || "메시지를 보내지 못했어요. 잠시 후 다시 시도해 주세요.");
       }
-      pending = false;
-      updateSendState();
-      scrollToBottom();
-    }, 500);
+    }
+    updateSendState();
+    scrollToBottom();
   }
 
   function updateSendState() {
@@ -226,7 +316,13 @@
   document.getElementById("cbBackdrop").addEventListener("click", closeSidebar);
 
   // ── 초기화 ────────────────────────────────────────────────
-  renderSessions();
-  renderMessages();
-  input.focus();
+  (async function init() {
+    renderSessions();
+    renderMessages();
+    await loadSessions();
+    let saved = null;
+    try { saved = sessionStorage.getItem(ACTIVE_KEY); } catch (e) { /* noop */ }
+    if (saved && sessions.some((s) => s.id === saved)) await selectSession(saved);
+    input.focus();
+  })();
 })();

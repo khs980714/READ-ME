@@ -691,3 +691,53 @@ button { cursor: pointer; font-family: inherit; }
     justify-content: center;
   }
 }
+
+/* ── Discord 로그인 / 프로필 (navbar 우측) ─────────────────── */
+.btn-discord {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #5865f2;
+  border-color: #5865f2;
+}
+.btn-discord:hover { background: #4752c4; border-color: #4752c4; }
+.btn-discord-icon { width: 16px; height: 16px; flex-shrink: 0; }
+
+.nav-profile { display: inline-flex; align-items: center; gap: 6px; color: #fff; font-size: 0.82rem; }
+.nav-profile-avatar { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; }
+.nav-profile-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 768px) {
+  .nav-profile-name { display: none; }
+}
+
+/* ── 역할 배지 (navbar 우측) ───────────────────────────────── */
+.role-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 20px;
+  color: var(--text-sub);
+  background: #eceff3;
+  white-space: nowrap;
+}
+.role-badge--admin   { color: var(--primary); background: var(--primary-light); }
+.role-badge--manager { color: #0369a1; background: #e0f2fe; }
+@media (max-width: 768px) {
+  .role-badge { display: none; }
+}
+
+/* ── 네비게이션 바: 너비가 좁아지면 로그인 영역을 메뉴 아래 줄로 ──
+   메뉴(도서 목록·AI 챗봇…)는 한 줄을 유지하고, 공간이 모자라면 nav-right가 통째로 다음 줄로 내려감.
+   메뉴만으로도 넘치는 아주 좁은 화면에서는 메뉴 줄만 가로 스크롤. */
+.navbar { height: auto; min-height: 48px; }
+.navbar-inner { height: auto; flex-wrap: wrap; column-gap: 16px; }
+.nav-links { height: 48px; flex-shrink: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.nav-links::-webkit-scrollbar { display: none; }
+.nav-links a { white-space: nowrap; }
+.nav-right { margin-left: auto; min-height: 48px; flex-wrap: nowrap; white-space: nowrap; }
+@media (max-width: 768px) {
+  .navbar { overflow-x: visible; }
+  .navbar-inner { min-width: 0; column-gap: 8px; }
+  .nav-right { min-height: 44px; }
+}

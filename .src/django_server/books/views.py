@@ -9,10 +9,10 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.db.models import Q
 from django.views.decorators.http import require_POST
-from django.contrib.admin.views.decorators import staff_member_required
 
 from django.db.models import Count
 
+from accounts.roles import manager_required
 from .models import Author, Book, BookList, BookListCategory, Category, Publisher
 from .stats_keywords import TECH_KEYWORDS
 from .services import (
@@ -34,14 +34,8 @@ _CATEGORY_CACHE_TTL = 600
 logger = logging.getLogger(__name__)
 
 
-def _staff_required(view_func):
-    """관리자(is_staff)가 아니면 도서 목록으로 리다이렉트."""
-    def wrapper(request, *args, **kwargs):
-        if not request.user.is_authenticated or not request.user.is_staff:
-            return redirect("books:list")
-        return view_func(request, *args, **kwargs)
-    wrapper.__name__ = view_func.__name__
-    return wrapper
+# 매니저 이상(매니저·관리자)만 접근 — 역할 정의는 accounts/roles.py
+_staff_required = manager_required
 
 
 def book_list(request):
@@ -547,12 +541,12 @@ def _build_stack_data() -> dict:
     return result
 
 
-@staff_member_required
+@manager_required
 def stats_page(request):
     return render(request, "books/stats.html")
 
 
-@staff_member_required
+@manager_required
 def stats_books_api(request):
     """기술 스택 클릭 시 매칭 도서 목록 반환."""
     cat  = request.GET.get("cat", "")
@@ -567,7 +561,7 @@ def stats_books_api(request):
     return JsonResponse({"books": books, "total": total, "tech": tech})
 
 
-@staff_member_required
+@manager_required
 def stats_api(request):
     """통계 데이터 JSON API — 5분 캐시."""
     data = cache.get(_STATS_CACHE_KEY)

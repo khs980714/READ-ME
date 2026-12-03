@@ -1,0 +1,255 @@
+{% extends "base.html" %}
+
+{% block title %}계정 관리 — READ:ME{% endblock %}
+
+{% block extra_css %}
+<style>
+  .acct-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); box-shadow: var(--shadow-sm);
+    padding: 16px 18px; margin-bottom: 16px;
+  }
+  .acct-card-title { font-size: 0.9rem; font-weight: 700; margin-bottom: 12px; }
+
+  .inline-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .inline-form input[type=text], .inline-form input[type=number], .inline-form select,
+  .filter-form select {
+    padding: 7px 10px; border: 1.5px solid var(--border); border-radius: 6px;
+    font-family: inherit; font-size: 0.85rem; background: var(--bg);
+  }
+  .inline-form input[type=text] { min-width: 220px; }
+  .inline-form input[type=number] { width: 80px; }
+  .btn-sm {
+    padding: 7px 14px; border: none; border-radius: 6px; background: var(--primary);
+    color: #fff; font-size: 0.84rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  .btn-sm:hover:not(:disabled) { background: var(--primary-dark); }
+  .btn-sm:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-sm--ghost { background: transparent; color: var(--text-sub); border: 1.5px solid var(--border); }
+  .btn-sm--ghost:hover { background: var(--bg) !important; }
+
+  /* 요약·필터·일괄 배정 */
+  .acct-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .acct-summary { display: flex; gap: 8px; flex-wrap: wrap; }
+  .acct-chip {
+    font-size: 0.8rem; font-weight: 600; color: var(--text-sub);
+    background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 3px 11px;
+  }
+  .filter-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .filter-reset { font-size: 0.82rem; color: var(--text-muted); text-decoration: underline; }
+
+  .bulk-bar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 10px 14px; margin-bottom: 12px; border-radius: var(--radius);
+    background: var(--primary-light); border: 1px solid #d9d2f5; font-size: 0.85rem;
+  }
+  .acct-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+
+  /* 표 */
+  .acct-table-wrap {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow-x: auto;
+  }
+  .acct-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  .acct-table thead { background: var(--bg); }
+  .acct-table th {
+    padding: 12px 14px; text-align: left; font-size: 0.8rem; font-weight: 700;
+    color: var(--text-muted); border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  .acct-table td { padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .acct-table tbody tr:last-child td { border-bottom: none; }
+  .acct-table tbody tr.is-checked { background: var(--primary-light); }
+  .col-check { width: 36px; }
+  .col-check input { width: 16px; height: 16px; cursor: pointer; }
+  .acct-user { display: flex; align-items: center; gap: 10px; min-width: 180px; }
+  .acct-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+  .acct-name { font-weight: 600; }
+  .acct-handle { font-size: 0.78rem; color: var(--text-muted); }
+  .acct-admin-tag {
+    display: inline-block; margin-left: 6px; font-size: 0.68rem; font-weight: 700;
+    color: var(--primary); background: var(--primary-light); border-radius: 10px; padding: 1px 7px;
+  }
+  .acct-course { font-weight: 600; white-space: nowrap; }
+  .acct-none { color: var(--text-muted); font-size: 0.82rem; }
+  .acct-date { font-size: 0.8rem; color: var(--text-sub); white-space: nowrap; }
+  .acct-role-form { display: flex; gap: 6px; align-items: center; }
+  .acct-role-form select {
+    padding: 6px 10px; border: 1.5px solid var(--border); border-radius: 6px;
+    font-family: inherit; font-size: 0.85rem; background: var(--bg);
+  }
+  .acct-empty { padding: 40px; text-align: center; color: var(--text-muted); }
+
+  /* 알림 · 재확인 */
+  .acct-flash { margin-bottom: 12px; padding: 12px 16px; border-radius: 8px; font-size: 0.88rem; font-weight: 600; }
+  .acct-flash--success { background: #dcfce7; color: #16a34a; border: 1px solid #86efac; }
+  .acct-flash--error   { background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; }
+  .acct-confirm {
+    margin-bottom: 16px; padding: 14px 16px; border-radius: var(--radius);
+    background: #fffbeb; border: 1px solid #fcd34d; font-size: 0.88rem; line-height: 1.6;
+  }
+  .acct-confirm-actions { display: flex; gap: 8px; margin-top: 10px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="page-header acct-header">
+  <div>
+    <h1 class="page-title">계정 관리</h1>
+    <p class="page-desc">Discord로 가입한 사용자의 역할과 교육과정을 관리합니다.</p>
+  </div>
+  <a href="{% url 'accounts:courses' %}" class="btn-sm btn-sm--ghost">교육과정 편집</a>
+</section>
+
+{% for msg in messages %}
+<div class="acct-flash acct-flash--{% if msg.tags == 'error' %}error{% else %}success{% endif %}">{{ msg }}</div>
+{% endfor %}
+
+{# ── 매니저 전환 재확인 ── #}
+{% if confirm_account %}
+<div class="acct-confirm" role="alertdialog" aria-labelledby="confirmTitle">
+  <strong id="confirmTitle">{{ confirm_account.name }}(@{{ confirm_account.username }})님을 매니저로 바꿀까요?</strong><br>
+  현재 교육과정은 <b>{{ confirm_account.course.name }} {{ confirm_account.cohort_label }}</b>입니다.
+  매니저로 바꾸면 교육과정은 <b>매니저</b>, 기수는 <b>0</b>으로 수정됩니다.
+  <div class="acct-confirm-actions">
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="change_role">
+      <input type="hidden" name="account_id" value="{{ confirm_account.pk }}">
+      <input type="hidden" name="role" value="manager">
+      <input type="hidden" name="confirm" value="1">
+      <input type="hidden" name="return_query" value="{{ return_query }}">
+      <button type="submit" class="btn-sm">확인 — 매니저로 변경</button>
+    </form>
+    <a href="?{{ return_query }}" class="btn-sm btn-sm--ghost">취소</a>
+  </div>
+</div>
+{% endif %}
+
+{# ── 요약 · 필터 ── #}
+<div class="acct-toolbar">
+  <div class="acct-summary">
+    <span class="acct-chip">전체 {{ total_count }}명</span>
+    <span class="acct-chip">매니저 {{ manager_count }}명</span>
+    <span class="acct-chip">수강생 {{ student_count }}명</span>
+    <span class="acct-chip">교육과정 미지정 {{ unassigned_count }}명</span>
+  </div>
+  <form method="get" class="filter-form" id="filterForm">
+    <select name="course" aria-label="교육과정 필터" onchange="this.form.cohort.value=''; this.form.submit()">
+      <option value="">교육과정 전체</option>
+      <option value="none" {% if f_course == "none" %}selected{% endif %}>미지정</option>
+      {% for c in courses %}
+      <option value="{{ c.pk }}" {% if f_course == c.pk|stringformat:"d" %}selected{% endif %}>{{ c.name }}</option>
+      {% endfor %}
+    </select>
+    <select name="cohort" aria-label="기수 필터" onchange="this.form.submit()">
+      <option value="">기수 전체</option>
+      {% for n in cohort_options %}
+      <option value="{{ n }}" {% if f_cohort == n|stringformat:"d" %}selected{% endif %}>{{ n }}기</option>
+      {% endfor %}
+    </select>
+    <select name="role" aria-label="역할 필터" onchange="this.form.submit()">
+      <option value="">역할 전체</option>
+      {% for value, label in role_choices %}
+      <option value="{{ value }}" {% if f_role == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    {% if f_course or f_cohort or f_role %}<a href="{% url 'accounts:manage' %}" class="filter-reset">필터 초기화</a>{% endif %}
+  </form>
+</div>
+
+{# ── 선택한 사람 교육과정 배정 ── #}
+<form method="post" class="bulk-bar" id="bulkForm">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="assign">
+  <input type="hidden" name="return_query" value="{{ return_query }}">
+  <select name="course_id" aria-label="배정할 교육과정" required>
+    <option value="">교육과정</option>
+    {% for c in assignable_courses %}
+    <option value="{{ c.pk }}">{{ c.name }}</option>
+    {% endfor %}
+  </select>
+  <input type="number" name="cohort" min="1" max="999" placeholder="기수" aria-label="기수" required
+         style="padding:7px 10px;border:1.5px solid var(--border);border-radius:6px;width:80px;font-family:inherit;">
+  <span>기</span>
+  <button type="submit" class="btn-sm" id="bulkSubmit" disabled>배정</button>
+</form>
+
+<div class="acct-table-wrap">
+  {% if rows %}
+  <table class="acct-table">
+    <thead>
+      <tr>
+        <th class="col-check"><input type="checkbox" id="checkAll" aria-label="전체 선택"></th>
+        <th>사용자</th><th>역할</th><th>교육과정</th><th>기수</th><th>가입일</th><th>마지막 로그인</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      {% with a=row.account %}
+      <tr>
+        <td class="col-check">
+          <input type="checkbox" name="account_ids" value="{{ a.pk }}" form="bulkForm" class="row-check" aria-label="{{ a.name }} 선택">
+        </td>
+        <td>
+          <div class="acct-user">
+            <img src="{{ a.avatar_url }}" alt="" class="acct-avatar" width="32" height="32">
+            <div>
+              <div class="acct-name">
+                {{ a.name }}
+                {% if row.is_admin_discord %}<span class="acct-admin-tag" title=".env ADMIN_DISCORD_USERNAMES 등록 계정">관리자 로그인 가능</span>{% endif %}
+              </div>
+              <div class="acct-handle">@{{ a.username }}</div>
+            </div>
+          </div>
+        </td>
+        <td>
+          <form method="post" class="acct-role-form">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="change_role">
+            <input type="hidden" name="account_id" value="{{ a.pk }}">
+            <input type="hidden" name="return_query" value="{{ return_query }}">
+            <select name="role" aria-label="{{ a.name }} 역할">
+              {% for value, label in role_choices %}
+              <option value="{{ value }}" {% if a.role == value %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+            <button type="submit" class="btn-sm">변경</button>
+          </form>
+        </td>
+        <td>{% if a.course %}<span class="acct-course">{{ a.course.name }}</span>{% else %}<span class="acct-none">미지정</span>{% endif %}</td>
+        <td>{% if a.cohort is not None %}{{ a.cohort_label }}{% else %}<span class="acct-none">-</span>{% endif %}</td>
+        <td class="acct-date">{{ a.created_at|date:"Y-m-d" }}</td>
+        <td class="acct-date">{{ a.last_login_at|date:"Y-m-d H:i"|default:"-" }}</td>
+      </tr>
+      {% endwith %}
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="acct-empty">{% if f_course or f_cohort or f_role %}조건에 맞는 사용자가 없습니다.{% else %}아직 Discord로 가입한 사용자가 없습니다.{% endif %}</p>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  (function () {
+    const checks = Array.from(document.querySelectorAll(".row-check"));
+    const all = document.getElementById("checkAll");
+    const submit = document.getElementById("bulkSubmit");
+
+    function sync() {
+      const n = checks.filter((c) => c.checked).length;
+      submit.disabled = n === 0;
+      if (all) {
+        all.checked = n > 0 && n === checks.length;
+        all.indeterminate = n > 0 && n < checks.length;
+      }
+      checks.forEach((c) => c.closest("tr").classList.toggle("is-checked", c.checked));
+    }
+    checks.forEach((c) => c.addEventListener("change", sync));
+    if (all) all.addEventListener("change", () => { checks.forEach((c) => { c.checked = all.checked; }); sync(); });
+    sync();
+  })();
+</script>
+{% endblock %}

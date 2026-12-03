@@ -15,7 +15,10 @@
 {% block scroll_top %}{% endblock %}
 
 {% block content %}
-<div class="cb-layout" id="cbLayout">
+<div class="cb-layout" id="cbLayout"
+     data-api-base="{% url 'chat:api_sessions' %}"
+     data-csrf="{{ csrf_token }}"
+     data-limit="{{ chat_max_sessions }}">
 
   <!-- ── 사이드바 ──────────────────────────────────────────── -->
   <aside class="cb-sidebar" id="cbSidebar">
@@ -26,11 +29,17 @@
       </button>
     </div>
 
-    <p class="cb-section-label">채팅 목록</p>
+    <p class="cb-section-label">채팅 목록 <span class="cb-session-count" id="cbSessionCount"></span></p>
     <ul class="cb-session-list" id="cbSessionList"></ul>
     <p class="cb-session-empty" id="cbSessionEmpty">아직 채팅이 없습니다.</p>
 
     <div class="cb-sidebar-bottom">
+      {% if not user.is_authenticated %}
+      <p class="cb-retention-note">
+        비로그인 채팅은 마지막 대화 후 24시간 동안만 보관돼요.
+        <a href="{% url 'accounts:discord_login' %}?next={% url 'chat:page' %}">Discord 로그인</a>하면 6개월 동안 보관돼요.
+      </p>
+      {% endif %}
       <button type="button" class="cb-new-chat" id="cbNewChat">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
         새 채팅
@@ -56,6 +65,7 @@
     </div>
 
     <form class="cb-input-wrap" id="cbForm" autocomplete="off">
+      <p class="cb-notice" id="cbNotice" role="status" hidden></p>
       <div class="cb-input-inner">
         <textarea id="cbInput" class="cb-textarea" rows="1"
                   placeholder="메시지를 입력하세요... (Shift+Enter: 줄바꿈)"></textarea>

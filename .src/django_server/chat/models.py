@@ -1,18 +1,57 @@
 import uuid
+
+from django.conf import settings
 from django.db import models
+from django.utils import timezone
+
 from books.models import Book
 
 
 class ChatSession(models.Model):
+    """채팅 세션. 소유자는 로그인 사용자(user) 또는 비로그인 익명 키(anon_key) 중 하나.
+
+    보존 정책 (workspace/chat-server-storage-db-design.md 5-5절):
+      - 소유자당 최대 5개
+      - 비로그인: 마지막 대화 후 24시간, 로그인: 마지막 대화 후 6개월 지나면 삭제
+    둘 다 NULL인 행은 구 /chat/old 쿠키 세션이며 자동 삭제 대상에서 제외됩니다.
+    """
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="chat_sessions",
+        verbose_name="사용자",
+    )
+    anon_key = models.UUIDField(null=True, blank=True, verbose_name="익명 키",
+                                help_text="비로그인 사용자 식별 쿠키(readme_anon) 값")
+    title = models.CharField(max_length=100, blank=True, default="", verbose_name="제목")
     created_at = models.DateTimeField(auto_now_add=True)
-    last_active_at = models.DateTimeField(auto_now=True)
+    # auto_now 미사용: 메시지 저장 시에만 갱신해야 목록 순서·만료 시각이 "마지막 대화" 기준이 됨
+    last_active_at = models.DateTimeField(default=timezone.now, verbose_name="마지막 대화")
 
     class Meta:
         db_table = "chat_sessions"
         verbose_name = "챗봇 세션"
         verbose_name_plural = "챗봇 세션"
         ordering = ["-last_active_at"]
+        indexes = [
+            models.Index(fields=["user", "-last_active_at"], name="idx_chat_session_user_active"),
+            models.Index(fields=["anon_key", "-last_active_at"], name="idx_chat_session_anon_active"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=~(models.Q(user__isnull=False) & models.Q(anon_key__isnull=False)),
+                name="ck_chat_session_single_owner",
+            ),
+        ]
+
+    def touch(self) -> None:
+        """메시지 저장 시 호출: 마지막 대화 시각 갱신."""
+        self.last_active_at = timezone.now()
+        ChatSession.objects.filter(pk=self.pk).update(last_active_at=self.last_active_at)
 
     def __str__(self):
         return str(self.id)
@@ -50,6 +89,9 @@ class ChatMessage(models.Model):
         verbose_name = "챗봇 메시지"
         verbose_name_plural = "챗봇 메시지"
         ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["session", "created_at"], name="idx_chat_msg_session_created"),
+        ]
 
     def __str__(self):
         return f"[{self.role}] {self.content[:40]}"

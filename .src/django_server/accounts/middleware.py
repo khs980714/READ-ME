@@ -1,34 +1,48 @@
 """
-JWT 쿠키 기반 인증 미들웨어.
+JWT 쿠키 기반 인증 + 역할(request.role) 미들웨어.
 
-쿠키 2개를 사용합니다.
-  readme_access  — Access token  (단명, 기본 15분)
-  readme_refresh — Refresh token (장명, 기본 7일)
+쿠키 3개를 사용합니다.
+  readme_access  — Access token  (단명, 기본 60분) — Discord 사용자
+  readme_refresh — Refresh token (장명, 기본 7일)  — Discord 사용자
+  readme_admin   — 관리자 로그인 토큰 (Access token과 같은 수명, 슬라이딩)
+                   = 이 브라우저의 Discord 사용자 + 관리자(is_staff) 계정을 묶은 서명 토큰
 
 인증 순서:
-  1. Access token 유효 → request.user 설정
-     └ 남은 수명 < 1/3 이면 슬라이딩 갱신
-  2. Access token 만료/없음 + Refresh token 유효
-     → Access token 재발급, request.user 설정
-     └ Refresh token 남은 수명 < 1일이면 슬라이딩 갱신
-  3. 둘 다 없거나 만료 → AnonymousUser (재로그인 필요)
+  1. Access/Refresh token → Discord 사용자 (SocialAccount가 있는 사용자만 인정)
+     └ 슬라이딩 갱신은 기존과 동일
+  2. readme_admin 이 유효하고, 같은 Discord 사용자에게 발급됐고, 그 Discord username이
+     ADMIN_DISCORD_USERNAMES 에 있고, 관리자 계정이 활성 is_staff 이면 → role = admin
+  3. 아니면 role = SocialAccount.role (manager / student), 비로그인은 None
 
-세션 인증(Django Admin)이 이미 된 경우에는 건드리지 않습니다.
+request 속성:
+  request.user            Discord 사용자 (없으면 AnonymousUser). /admin/ 에서만 관리자 계정으로 교체
+  request.discord_account SocialAccount 또는 None
+  request.admin_user      관리자 로그인한 is_staff 계정 또는 None
+  request.role            "admin" / "manager" / "student" / None
+
+Django 세션 로그인(/admin/login/)은 쓰지 않습니다 — 세션 인증 결과는 무시하고 위 규칙으로 덮어씁니다.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 import jwt
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
+from django.shortcuts import redirect
+from django.urls import reverse
+
+from . import roles, services
+from .models import SocialAccount
 
 User = get_user_model()
 
 ACCESS_COOKIE  = "readme_access"
 REFRESH_COOKIE = "readme_refresh"
+ADMIN_COOKIE   = "readme_admin"
 
 # Access token 슬라이딩 갱신 임계값: 남은 수명이 전체 수명의 이 비율 미만이면 재발급
 _ACCESS_REFRESH_THRESHOLD_RATIO = 1 / 3
@@ -58,6 +72,19 @@ def create_access_token(user) -> str:
 
 def create_refresh_token(user) -> str:
     return _create_token(user, "refresh", settings.JWT_REFRESH_TOKEN_LIFETIME)
+
+
+def create_admin_token(discord_user, admin_user) -> str:
+    """관리자 로그인 토큰: Discord 사용자와 관리자 계정을 묶어 서명."""
+    now = datetime.now(tz=timezone.utc)
+    payload = {
+        "type": "admin",
+        "user_id": discord_user.pk,
+        "admin_user_id": admin_user.pk,
+        "iat": int(now.timestamp()),
+        "exp": int((now + settings.JWT_ACCESS_TOKEN_LIFETIME).timestamp()),
+    }
+    return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm="HS256")
 
 
 # ── 토큰 디코드 ──────────────────────────────────────────────
@@ -96,9 +123,22 @@ def set_refresh_cookie(response, token: str) -> None:
     _set_cookie(response, REFRESH_COOKIE, token, settings.JWT_REFRESH_TOKEN_LIFETIME)
 
 
+def set_admin_cookie(response, token: str) -> None:
+    _set_cookie(response, ADMIN_COOKIE, token, settings.JWT_ACCESS_TOKEN_LIFETIME)
+
+
+def clear_admin_cookie(response) -> None:
+    _clear_cookies(response, (ADMIN_COOKIE,))
+
+
 def clear_jwt_cookies(response) -> None:
+    """전체 로그아웃: Discord 로그인 + 관리자 로그인 쿠키 모두 삭제."""
+    _clear_cookies(response, (ACCESS_COOKIE, REFRESH_COOKIE, ADMIN_COOKIE))
+
+
+def _clear_cookies(response, names) -> None:
     """로그인 시와 동일한 속성으로 쿠키를 삭제해야 브라우저가 확실히 제거합니다."""
-    for name in (ACCESS_COOKIE, REFRESH_COOKIE):
+    for name in names:
         response.set_cookie(
             name,
             value="",
@@ -119,44 +159,94 @@ def _is_clearing_cookies(response) -> bool:
 
 # ── 미들웨어 ─────────────────────────────────────────────────
 
+# 교육과정 선택 전에도 열려야 하는 경로 (선택 화면 자체, 로그아웃, Discord 콜백, 정적 파일)
+_ONBOARDING_EXEMPT_PREFIXES = (
+    "/accounts/onboarding/",
+    "/accounts/logout/",
+    "/accounts/discord/",
+    "/static/",
+    "/media/",
+)
+
+def _discord_account_for(user_id) -> SocialAccount | None:
+    return (
+        SocialAccount.objects.select_related("user")
+        .filter(user_id=user_id, provider=SocialAccount.Provider.DISCORD, user__is_active=True)
+        .first()
+    )
+
+
+def _resolve_admin_user(request, account: SocialAccount | None):
+    """readme_admin 토큰이 이 Discord 사용자에게 유효하면 관리자 계정을, 아니면 None."""
+    token = request.COOKIES.get(ADMIN_COOKIE)
+    if not token or account is None:
+        return None, None
+    payload = _decode(token, "admin")
+    if not payload or payload.get("user_id") != account.user_id:
+        return None, None
+    # .env 변경이 즉시 반영되도록 매 요청 확인
+    if not roles.is_admin_discord_username(account.username):
+        return None, None
+    admin_user = User.objects.filter(pk=payload.get("admin_user_id"), is_active=True, is_staff=True).first()
+    return admin_user, (payload if admin_user else None)
+
+
+def _remaining_ratio(payload: dict, lifetime, now: datetime) -> float:
+    return (payload["exp"] - now.timestamp()) / lifetime.total_seconds()
+
+
 class JWTAuthMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        jwt_user        = None
+        account         = None
         refresh_ok      = False   # refresh token으로 인증됐는지 여부
         access_payload  = None    # 1단계에서 디코딩한 access token payload (재사용용)
         refresh_payload = None    # 2단계에서 디코딩한 refresh token payload (재사용용)
 
-        if not request.user.is_authenticated:
-            access_token  = request.COOKIES.get(ACCESS_COOKIE)
-            refresh_token = request.COOKIES.get(REFRESH_COOKIE)
+        access_token  = request.COOKIES.get(ACCESS_COOKIE)
+        refresh_token = request.COOKIES.get(REFRESH_COOKIE)
 
-            # 1단계: Access token 검증
-            if access_token:
-                payload = _decode(access_token, "access")
-                if payload:
+        # 1단계: Access token 검증
+        if access_token:
+            payload = _decode(access_token, "access")
+            if payload:
+                account = _discord_account_for(payload["user_id"])
+                if account:
                     access_payload = payload
-                    try:
-                        user = User.objects.get(pk=payload["user_id"], is_active=True)
-                        request.user = user
-                        jwt_user = user
-                    except User.DoesNotExist:
-                        pass
 
-            # 2단계: Access token 실패 → Refresh token으로 재발급 시도
-            if jwt_user is None and refresh_token:
-                payload = _decode(refresh_token, "refresh")
-                if payload:
+        # 2단계: Access token 실패 → Refresh token으로 재발급 시도
+        if account is None and refresh_token:
+            payload = _decode(refresh_token, "refresh")
+            if payload:
+                account = _discord_account_for(payload["user_id"])
+                if account:
                     refresh_payload = payload
-                    try:
-                        user = User.objects.get(pk=payload["user_id"], is_active=True)
-                        request.user = user
-                        jwt_user = user
-                        refresh_ok = True
-                    except User.DoesNotExist:
-                        pass
+                    refresh_ok = True
+
+        jwt_user = account.user if account else None
+        admin_user, admin_payload = _resolve_admin_user(request, account)
+
+        # 세션 인증 결과와 무관하게 항상 덮어씀 (Discord 사용자만 로그인으로 인정)
+        request.user = jwt_user or AnonymousUser()
+        request.discord_account = account
+        request.admin_user = admin_user
+        request.role = roles.ADMIN if admin_user else (account.role if account else None)
+
+        # Django Admin(/admin/): 관리자만, 그리고 그 안에서는 관리자 계정으로 동작
+        if request.path.startswith(reverse("admin:index")):
+            if admin_user is None:
+                if account and roles.is_admin_discord_username(account.username):
+                    return redirect(f"{reverse('accounts:login')}?next={request.path}")
+                return redirect("books:list")
+            request.user = admin_user
+
+        # 처음 가입한 수강생: 교육과정을 고르기 전까지 선택 화면으로
+        if (account is not None and admin_user is None
+                and not request.path.startswith(_ONBOARDING_EXEMPT_PREFIXES)
+                and services.needs_onboarding(account)):
+            return redirect(f"{reverse('accounts:onboarding')}?next={quote(request.get_full_path())}")
 
         response = self.get_response(request)
 
@@ -167,25 +257,25 @@ class JWTAuthMiddleware:
         now = datetime.now(tz=timezone.utc)
 
         # Access token 슬라이딩 갱신: 남은 수명이 임계 비율 미만이거나 refresh로 인증된 경우
-        # (1단계에서 디코딩한 payload를 재사용 — 같은 토큰을 두 번 디코딩하지 않음)
-        needs_new_access = refresh_ok
-
-        if not needs_new_access and access_payload:
-            remaining = access_payload["exp"] - now.timestamp()
-            total = settings.JWT_ACCESS_TOKEN_LIFETIME.total_seconds()
-            needs_new_access = remaining < total * _ACCESS_REFRESH_THRESHOLD_RATIO
-
+        needs_new_access = refresh_ok or (
+            access_payload is not None
+            and _remaining_ratio(access_payload, settings.JWT_ACCESS_TOKEN_LIFETIME, now) < _ACCESS_REFRESH_THRESHOLD_RATIO
+        )
         if needs_new_access:
             set_access_cookie(response, create_access_token(jwt_user))
 
         # Refresh token 슬라이딩 갱신: 남은 수명이 임계값 미만이면 재발급
-        # (2단계에서 이미 디코딩했다면 그 payload를 재사용)
-        refresh_token = request.COOKIES.get(REFRESH_COOKIE)
         if refresh_token:
             payload = refresh_payload if refresh_payload is not None else _decode(refresh_token, "refresh")
-            if payload:
-                remaining = payload["exp"] - now.timestamp()
-                if remaining < _REFRESH_REFRESH_THRESHOLD_SECONDS:
-                    set_refresh_cookie(response, create_refresh_token(jwt_user))
+            if payload and payload["exp"] - now.timestamp() < _REFRESH_REFRESH_THRESHOLD_SECONDS:
+                set_refresh_cookie(response, create_refresh_token(jwt_user))
+
+        # 관리자 토큰 슬라이딩 갱신 (관리자 로그아웃 응답이면 생략)
+        admin_cookie = response.cookies.get(ADMIN_COOKIE)
+        admin_cleared = admin_cookie is not None and not admin_cookie.value
+        if admin_payload and not admin_cleared and (
+            _remaining_ratio(admin_payload, settings.JWT_ACCESS_TOKEN_LIFETIME, now) < _ACCESS_REFRESH_THRESHOLD_RATIO
+        ):
+            set_admin_cookie(response, create_admin_token(jwt_user, admin_user))
 
         return response

@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+
+{% block title %}교육과정 선택 — READ:ME{% endblock %}
+
+{% block body_class %}login-body{% endblock %}
+
+{% block extra_css %}
+<style>
+  .login-body .topbar,
+  .login-body .navbar,
+  .login-body .footer,
+  .login-body .scroll-top-btn { display: none !important; }
+  .login-body .main-content { padding: 0; flex: 1; }
+
+  .ob-page { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 40px 16px; }
+  .ob-wrap { width: 100%; max-width: 400px; }
+  .ob-brand { text-align: center; margin-bottom: 28px; }
+  .ob-brand a { font-size: 2rem; font-weight: 900; letter-spacing: -0.5px; color: var(--text); text-decoration: none; }
+  .ob-brand span { color: var(--primary); }
+  .ob-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 28px; box-shadow: var(--shadow-md);
+  }
+  .ob-user { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+  .ob-user img { width: 36px; height: 36px; border-radius: 50%; }
+  .ob-title { font-size: 1.05rem; font-weight: 700; }
+  .ob-desc { font-size: 0.85rem; color: var(--text-sub); line-height: 1.6; margin-bottom: 18px; }
+  .ob-group { margin-bottom: 14px; }
+  .ob-label { display: block; font-size: 0.82rem; font-weight: 600; color: var(--text-muted); margin-bottom: 5px; }
+  .ob-input {
+    width: 100%; padding: 10px 14px; border: 1.5px solid var(--border); border-radius: 8px;
+    font-size: 0.92rem; font-family: inherit; background: var(--bg); outline: none; box-sizing: border-box;
+  }
+  .ob-input:focus { border-color: var(--primary); background: #fff; }
+  .ob-cohort { display: flex; align-items: center; gap: 8px; }
+  .ob-cohort .ob-input { width: 120px; }
+  .ob-error {
+    background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; border-radius: 8px;
+    padding: 10px 14px; font-size: 0.85rem; margin-bottom: 14px;
+  }
+  .ob-submit {
+    width: 100%; padding: 11px; background: var(--primary); color: #fff; border: none; border-radius: 8px;
+    font-size: 0.95rem; font-weight: 700; cursor: pointer; margin-top: 6px;
+  }
+  .ob-submit:hover { background: var(--primary-dark); }
+  .ob-logout { margin-top: 14px; text-align: center; }
+  .ob-logout button { background: none; border: none; color: var(--text-muted); font-size: 0.82rem; text-decoration: underline; cursor: pointer; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ob-page">
+  <div class="ob-wrap">
+    <div class="ob-brand"><a href="{% url 'books:list' %}">READ<span>:</span>ME</a></div>
+
+    <div class="ob-card">
+      <div class="ob-user">
+        <img src="{{ discord_account.avatar_url }}" alt="">
+        <div>
+          <p class="ob-title">{{ discord_account.name }}님, 환영합니다!</p>
+        </div>
+      </div>
+      <p class="ob-desc">수강 중인 교육과정과 기수를 선택해 주세요.</p>
+
+      {% if error %}<div class="ob-error">{{ error }}</div>{% endif %}
+
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ next }}">
+        <div class="ob-group">
+          <label class="ob-label" for="course">교육과정</label>
+          <select class="ob-input" id="course" name="course_id" required>
+            <option value="">선택해 주세요</option>
+            {% for c in courses %}
+            <option value="{{ c.pk }}" {% if selected_course == c.pk|stringformat:"d" %}selected{% endif %}>{{ c.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="ob-group">
+          <label class="ob-label" for="cohort">기수</label>
+          <div class="ob-cohort">
+            <input class="ob-input" type="number" id="cohort" name="cohort" min="1" max="999"
+                   value="{{ cohort }}" placeholder="예: 1" required>
+            <span>기</span>
+          </div>
+        </div>
+        <button type="submit" class="ob-submit">저장하고 시작하기</button>
+      </form>
+
+      <form method="post" action="{% url 'accounts:logout' %}" class="ob-logout">
+        {% csrf_token %}
+        <button type="submit">다른 계정으로 로그인</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -28,7 +28,7 @@
 
   <!-- ── 도서 정보 ── -->
   <section class="detail-info">
-    {% if user.is_staff %}
+    {% if can_manage %}
     <div class="detail-admin-actions">
       <a href="{% url 'books:edit' book.pk %}" class="btn-edit-book">수정</a>
     </div>

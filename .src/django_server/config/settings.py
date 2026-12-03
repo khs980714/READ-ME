@@ -76,6 +76,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "accounts.context_processors.jwt_settings",
+                "accounts.context_processors.discord_account",
             ],
         },
     },
@@ -200,6 +201,30 @@ JWT_REFRESH_TOKEN_LIFETIME = timedelta(
 )
 # 유휴 타임아웃(분): JS 측에서 이 시간 동안 활동 없으면 자동 로그아웃
 JWT_IDLE_TIMEOUT_MINUTES = int(os.getenv("JWT_IDLE_TIMEOUT_MINUTES", "30"))
+
+# ── AI 챗봇 채팅 보존 정책 ─────────────────────────────────────
+# workspace/chat-server-storage-db-design.md 5-5절 참고
+CHAT_MAX_SESSIONS = int(os.getenv("CHAT_MAX_SESSIONS", "5"))          # 소유자당 최대 세션 수
+CHAT_ANON_TTL = timedelta(hours=24)                                    # 비로그인: 마지막 대화 후 24시간
+CHAT_USER_TTL = timedelta(days=183)                                    # 로그인: 마지막 대화 후 약 6개월
+CHAT_MESSAGE_MAX_LENGTH = 2000                                         # 메시지 1건 최대 글자 수
+CHAT_ANON_COOKIE = "readme_anon"                                       # 비로그인 익명 키 쿠키
+
+# ── Discord OAuth2 (일반 사용자 로그인) ─────────────────────────
+# https://discord.com/developers/applications → OAuth2 에서 발급.
+# DISCORD_REDIRECT_URI는 Discord 앱 설정의 Redirects 목록과 정확히 일치해야 합니다.
+DISCORD_CLIENT_ID = os.getenv("DISCORD_CLIENT_ID", "")
+DISCORD_CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "")
+DISCORD_REDIRECT_URI = os.getenv(
+    "DISCORD_REDIRECT_URI", "http://localhost:8000/accounts/discord/callback/"
+)
+# 관리자 로그인(/accounts/login/)을 할 수 있는 Discord username (쉼표 구분, 대소문자 무시).
+# 이 Discord 계정으로 로그인한 상태에서 관리자 계정 로그인까지 해야 관리자 권한이 생깁니다.
+ADMIN_DISCORD_USERNAMES = {
+    name.strip().lower()
+    for name in os.getenv("ADMIN_DISCORD_USERNAMES", "").split(",")
+    if name.strip()
+}
 
 # ── External services ─────────────────────────────────────────
 MODEL_SERVER_URL = os.getenv("MODEL_SERVER_URL", "http://localhost:8001")

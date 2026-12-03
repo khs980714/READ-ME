@@ -64,6 +64,30 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # 만료 챗봇 세션 정리 (비로그인: 마지막 대화 후 24시간 / 로그인: 약 6개월)
+  # backend와 같은 이미지·코드를 쓰고, 1시간마다 purge_inactive_chats를 실행합니다.
+  # 마이그레이션은 backend의 entrypoint가 담당하므로 여기서는 실행하지 않습니다.
+  chat_purge:
+    build:
+      context: .
+      dockerfile: docker/django/Dockerfile
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          python manage.py purge_inactive_chats || echo "[chat_purge] 실행 실패 — 다음 주기에 재시도"
+          sleep 3600
+        done
+    env_file: .env
+    volumes:
+      - ./.src/django_server:/app
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    restart: unless-stopped
+
 volumes:
   pg_data:
   static_vol:

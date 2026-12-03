@@ -4,10 +4,11 @@ import logging
 
 import httpx
 from django.conf import settings
-from django.http import JsonResponse, StreamingHttpResponse
+from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import render
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from . import services as chat_services
 from .models import ChatSession, ChatMessage, ChatRecommendation
 from books.models import Book
 
@@ -47,16 +48,123 @@ def _prepare_user_message(request):
 
     session = _get_or_create_session(request)
     user_msg = ChatMessage.objects.create(session=session, role=ChatMessage.Role.USER, content=user_content)
+    session.touch()  # last_active_at은 auto_now가 아니므로 메시지 저장 시 명시적으로 갱신
     return session, user_msg, user_content
 
 
 def chatbot_page(request):
-    """AI 챗봇 프로토타입 페이지.
+    """AI 챗봇 페이지. 채팅은 서버(DB)에 저장되며 아래 챗봇 API로 읽고 씁니다.
 
-    채팅 목록·메시지는 브라우저 localStorage에 저장하며,
-    응답은 고정 문구("안녕하세요.")를 반환합니다.
+    응답은 LLM 연동 전까지 고정 문구("안녕하세요.")입니다 (chat/services.py::PROTOTYPE_REPLY).
     """
-    return render(request, "chat/chatbot.html")
+    return render(request, "chat/chatbot.html", {"chat_max_sessions": settings.CHAT_MAX_SESSIONS})
+
+
+# ── 챗봇 API (로그인·비로그인 공통) ─────────────────────────────
+# 소유자: 로그인 사용자 또는 익명 키 쿠키(readme_anon). 보존 정책은 chat/services.py 참고.
+
+def _anon_key_from_cookie(request) -> uuid.UUID | None:
+    raw = request.COOKIES.get(settings.CHAT_ANON_COOKIE)
+    if not raw:
+        return None
+    try:
+        return uuid.UUID(raw)
+    except ValueError:
+        return None
+
+
+def _resolve_owner(request, create_anon: bool = False) -> chat_services.Owner:
+    if request.user.is_authenticated:
+        return chat_services.Owner(user=request.user)
+    key = _anon_key_from_cookie(request)
+    if key is None and create_anon:
+        key = uuid.uuid4()
+    return chat_services.Owner(anon_key=key)
+
+
+def _set_anon_cookie(response, owner: chat_services.Owner) -> None:
+    """익명 키 쿠키 수명을 메시지 전송 시점부터 다시 24시간으로 (슬라이딩)."""
+    if owner.is_anonymous and owner.anon_key:
+        response.set_cookie(
+            settings.CHAT_ANON_COOKIE,
+            str(owner.anon_key),
+            max_age=int(settings.CHAT_ANON_TTL.total_seconds()),
+            httponly=True,
+            samesite="Lax",
+            secure=not settings.DEBUG,
+            path="/",
+        )
+
+
+def _session_json(session: ChatSession) -> dict:
+    return {"id": str(session.pk), "title": session.title, "last_active_at": session.last_active_at.isoformat()}
+
+
+def _session_not_found() -> JsonResponse:
+    return JsonResponse({"error": "not_found", "message": "채팅을 찾을 수 없습니다."}, status=404)
+
+
+@require_GET
+def api_sessions(request):
+    owner = _resolve_owner(request)
+    sessions = chat_services.list_sessions(owner)
+    return JsonResponse({
+        "sessions": [_session_json(s) for s in sessions],
+        "limit": settings.CHAT_MAX_SESSIONS,
+        "authenticated": request.user.is_authenticated,
+    })
+
+
+@require_http_methods(["GET", "DELETE"])
+def api_session_detail(request, session_id):
+    owner = _resolve_owner(request)
+    if request.method == "DELETE":
+        if not chat_services.delete_session(owner, session_id):
+            return _session_not_found()
+        return HttpResponse(status=204)
+
+    try:
+        session, messages = chat_services.get_session_with_messages(owner, session_id)
+    except chat_services.SessionNotFound:
+        return _session_not_found()
+    return JsonResponse({
+        **_session_json(session),
+        "messages": [{"role": m.role, "content": m.content} for m in messages],
+    })
+
+
+@require_POST
+def api_send_message(request, session_id):
+    try:
+        text = (json.loads(request.body).get("message") or "").strip()
+    except (json.JSONDecodeError, AttributeError):
+        return JsonResponse({"error": "bad_request", "message": "잘못된 요청입니다."}, status=400)
+    if not text:
+        return JsonResponse({"error": "empty", "message": "메시지를 입력해주세요."}, status=400)
+    if len(text) > settings.CHAT_MESSAGE_MAX_LENGTH:
+        return JsonResponse({
+            "error": "too_long",
+            "message": f"메시지는 {settings.CHAT_MESSAGE_MAX_LENGTH}자까지 보낼 수 있어요.",
+        }, status=400)
+
+    owner = _resolve_owner(request, create_anon=True)
+    try:
+        session, reply = chat_services.send_message(owner, session_id, text)
+    except chat_services.SessionLimitExceeded:
+        return JsonResponse({
+            "error": "session_limit",
+            "limit": settings.CHAT_MAX_SESSIONS,
+            "message": f"채팅은 최대 {settings.CHAT_MAX_SESSIONS}개까지 만들 수 있어요. 기존 채팅을 삭제해 주세요.",
+        }, status=409)
+    except chat_services.SessionNotFound:
+        return _session_not_found()
+
+    response = JsonResponse({
+        "session": _session_json(session),
+        "reply": {"role": reply.role, "content": reply.content},
+    })
+    _set_anon_cookie(response, owner)
+    return response
 
 
 def chat_page(request):
