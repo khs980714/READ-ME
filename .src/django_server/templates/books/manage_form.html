@@ -263,10 +263,6 @@
 
 <section class="page-header">
   <h1 class="page-title">{% if mode == "add" %}도서 추가{% else %}도서 수정 — {{ book.book_code }}{% endif %}</h1>
-  <p class="page-desc">
-    {% if mode == "add" %}새 도서를 등록합니다. 저자·출판사는 없으면 자동으로 생성됩니다.
-    {% else %}도서 정보를 수정합니다.{% endif %}
-  </p>
 </section>
 
 {% if error %}
