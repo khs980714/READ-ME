@@ -36,10 +36,10 @@ def is_discord_configured() -> bool:
     return bool(settings.DISCORD_CLIENT_ID and settings.DISCORD_CLIENT_SECRET)
 
 
-def build_authorize_url(state: str) -> str:
+def build_authorize_url(state: str, redirect_uri: str) -> str:
     params = {
         "client_id": settings.DISCORD_CLIENT_ID,
-        "redirect_uri": settings.DISCORD_REDIRECT_URI,
+        "redirect_uri": redirect_uri,
         "response_type": "code",
         "scope": DISCORD_SCOPE,
         "state": state,
@@ -47,15 +47,18 @@ def build_authorize_url(state: str) -> str:
     return f"{DISCORD_AUTHORIZE_URL}?{urlencode(params)}"
 
 
-def fetch_discord_user(code: str) -> dict:
-    """authorization code → access token → Discord 사용자 정보. 토큰은 저장하지 않습니다."""
+def fetch_discord_user(code: str, redirect_uri: str) -> dict:
+    """authorization code → access token → Discord 사용자 정보. 토큰은 저장하지 않습니다.
+
+    redirect_uri 는 인증 요청 때 보낸 값과 정확히 같아야 합니다 (Discord가 검증).
+    """
     try:
         token_resp = requests.post(
             DISCORD_TOKEN_URL,
             data={
                 "grant_type": "authorization_code",
                 "code": code,
-                "redirect_uri": settings.DISCORD_REDIRECT_URI,
+                "redirect_uri": redirect_uri,
             },
             auth=(settings.DISCORD_CLIENT_ID, settings.DISCORD_CLIENT_SECRET),
             headers={"Content-Type": "application/x-www-form-urlencoded"},
@@ -212,23 +215,36 @@ def change_role(account: SocialAccount, new_role: str) -> None:
     elif account.course_id and account.course.is_system:
         account.course = None
         account.cohort = None
-    account.save(update_fields=["role", "course", "cohort", "updated_at"])
+        account.onboarding_done = False   # 다음 로그인 때 본인이 다시 선택
+    account.save(update_fields=["role", "course", "cohort", "onboarding_done", "updated_at"])
 
 
 def needs_onboarding(account: SocialAccount | None) -> bool:
-    """가입 후 교육과정을 아직 고르지 않은 수강생인지 (고를 과정이 있을 때만)."""
+    """가입 후 교육과정 선택을 아직 하지 않은 수강생인지 (고를 과정이 있을 때만).
+
+    '미지정'을 고른 사람은 onboarding_done=True 라서 다시 묻지 않습니다.
+    """
     return (
         account is not None
         and account.role == SocialAccount.Role.STUDENT
         and account.course_id is None
+        and not account.onboarding_done
         and selectable_courses().exists()
     )
 
 
+ONBOARDING_UNASSIGNED = "none"   # 교육과정 선택란의 '미지정' 값
+
+
 def complete_onboarding(account: SocialAccount, course_id, cohort_raw) -> None:
-    course = selectable_courses().filter(pk=course_id).first()
-    if course is None:
-        raise CourseError("교육과정을 선택해 주세요.")
-    account.course = course
-    account.cohort = parse_cohort(cohort_raw)
-    account.save(update_fields=["course", "cohort", "updated_at"])
+    if course_id == ONBOARDING_UNASSIGNED:
+        account.course = None          # 미지정: 기수 없이 저장, 나중에 관리자가 배정
+        account.cohort = None
+    else:
+        course = selectable_courses().filter(pk=course_id).first()
+        if course is None:
+            raise CourseError("교육과정을 선택해 주세요.")
+        account.course = course
+        account.cohort = parse_cohort(cohort_raw)
+    account.onboarding_done = True
+    account.save(update_fields=["course", "cohort", "onboarding_done", "updated_at"])

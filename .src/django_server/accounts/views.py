@@ -1,6 +1,8 @@
 import logging
 import secrets
+from urllib.parse import urlsplit
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate
 from django.contrib.auth import logout as auth_logout
@@ -31,8 +33,7 @@ logger = logging.getLogger(__name__)
 #       ③ 관리자(is_staff) 계정 ID/PW 일치 → readme_admin 쿠키 발급 → role = admin
 
 def login_page(request):
-    next_url = _safe_next(request, request.POST.get("next") or request.GET.get("next"),
-                          default=reverse("accounts:manage"))
+    next_url = _safe_next(request, request.POST.get("next") or request.GET.get("next"))
     if roles.has_role(request, roles.ADMIN):
         return HttpResponseRedirect(next_url)
 
@@ -177,7 +178,8 @@ def account_manage(request):
         "student_count": base.filter(role=SocialAccount.Role.STUDENT).count(),
         "unassigned_count": base.filter(course__isnull=True).count(),
         "role_choices": SocialAccount.Role.choices,
-        "courses": courses,
+        # 필터 목록: 이름이 정확히 '매니저'인 과정은 제외 (매니저는 역할 필터로 조회)
+        "filter_courses": [c for c in courses if c.name != Course.MANAGER_NAME],
         "assignable_courses": [c for c in courses if not c.is_system],
         "cohort_options": cohort_options,
         "f_course": f_course,
@@ -254,6 +256,21 @@ def onboarding(request):
 
 _DISCORD_STATE_KEY = "discord_oauth_state"
 _DISCORD_NEXT_KEY = "discord_oauth_next"
+_DISCORD_REDIRECT_KEY = "discord_oauth_redirect_uri"
+
+
+def _discord_redirect_uri(request) -> str:
+    """Discord가 로그인 후 돌려보낼 주소: .env DISCORD_REDIRECT_URI 목록 중 접속한 주소와 맞는 것.
+
+    localhost:8000 으로 접속하면 localhost 항목, 다른 PC가 192.168.x.x:8000 으로 접속하면 그 항목.
+    맞는 항목이 없으면 첫 번째 항목을 씁니다.
+    """
+    uris = settings.DISCORD_REDIRECT_URIS
+    host = request.get_host().lower()
+    for uri in uris:
+        if urlsplit(uri).netloc.lower() == host:
+            return uri
+    return uris[0]
 
 
 def _safe_next(request, candidate: str | None, default: str | None = None) -> str:
@@ -280,7 +297,9 @@ def discord_login(request):
     state = secrets.token_urlsafe(32)
     request.session[_DISCORD_STATE_KEY] = state
     request.session[_DISCORD_NEXT_KEY] = next_url
-    return HttpResponseRedirect(services.build_authorize_url(state))
+    redirect_uri = _discord_redirect_uri(request)
+    request.session[_DISCORD_REDIRECT_KEY] = redirect_uri   # 토큰 교환 때 같은 값을 보내야 함
+    return HttpResponseRedirect(services.build_authorize_url(state, redirect_uri))
 
 
 @require_GET
@@ -288,6 +307,7 @@ def discord_callback(request):
     """Discord가 code·state를 붙여 되돌려 보내는 주소. 검증 후 JWT 쿠키를 발급합니다."""
     expected_state = request.session.pop(_DISCORD_STATE_KEY, None)
     next_url = _safe_next(request, request.session.pop(_DISCORD_NEXT_KEY, None))
+    redirect_uri = request.session.pop(_DISCORD_REDIRECT_KEY, None) or _discord_redirect_uri(request)
 
     # 사용자가 Discord 화면에서 '취소'한 경우 등 → 홈으로
     if request.GET.get("error"):
@@ -300,7 +320,7 @@ def discord_callback(request):
         return HttpResponseRedirect(reverse("books:list"))
 
     try:
-        discord_user = services.fetch_discord_user(code)
+        discord_user = services.fetch_discord_user(code, redirect_uri)
         user = services.get_or_create_discord_user(discord_user)
     except services.DiscordAuthError as exc:
         logger.warning("Discord 로그인 실패: %s", exc)

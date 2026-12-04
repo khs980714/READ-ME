@@ -104,10 +104,11 @@ def _decode(token: str, expected_type: str) -> dict | None:
 # 이 미들웨어의 슬라이딩 갱신 양쪽에서 쓰이는 공개 API입니다.
 
 def _set_cookie(response, name: str, token: str, lifetime) -> None:
+    # max_age/expires 없이 발급 → 브라우저 세션 쿠키: 브라우저를 닫으면 삭제되어 로그아웃됩니다.
+    # 토큰 자체의 만료(lifetime)는 JWT exp로 그대로 검증합니다.
     response.set_cookie(
         name,
         token,
-        max_age=int(lifetime.total_seconds()),
         httponly=True,
         samesite="Lax",
         secure=not settings.DEBUG,

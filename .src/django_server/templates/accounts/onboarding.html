@@ -70,13 +70,13 @@
         <div class="ob-group">
           <label class="ob-label" for="course">교육과정</label>
           <select class="ob-input" id="course" name="course_id" required>
-            <option value="">선택해 주세요</option>
+            <option value="none" {% if selected_course == "none" %}selected{% endif %}>미지정</option>
             {% for c in courses %}
             <option value="{{ c.pk }}" {% if selected_course == c.pk|stringformat:"d" %}selected{% endif %}>{{ c.name }}</option>
             {% endfor %}
           </select>
         </div>
-        <div class="ob-group">
+        <div class="ob-group" id="cohortGroup">
           <label class="ob-label" for="cohort">기수</label>
           <div class="ob-cohort">
             <input class="ob-input" type="number" id="cohort" name="cohort" min="1" max="999"
@@ -86,6 +86,23 @@
         </div>
         <button type="submit" class="ob-submit">저장하고 시작하기</button>
       </form>
+
+      <script>
+        /* 미지정을 고르면 기수 입력은 숨기고 필수 해제 */
+        (function () {
+          const course = document.getElementById("course");
+          const group = document.getElementById("cohortGroup");
+          const cohort = document.getElementById("cohort");
+          function sync() {
+            const none = course.value === "none";
+            group.hidden = none;
+            cohort.required = !none;
+            cohort.disabled = none;
+          }
+          course.addEventListener("change", sync);
+          sync();
+        })();
+      </script>
 
       <form method="post" action="{% url 'accounts:logout' %}" class="ob-logout">
         {% csrf_token %}

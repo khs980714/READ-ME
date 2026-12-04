@@ -5,7 +5,7 @@ from .models import Course, SocialAccount
 
 @admin.register(SocialAccount)
 class SocialAccountAdmin(admin.ModelAdmin):
-    """역할·교육과정 변경은 계정 관리 페이지(/accounts/manage/)에서 합니다 (매니저 ↔ 교육과정 규칙 적용)."""
+    """역할·교육과정 변경은 계정 관리 페이지(/members/)에서 합니다 (매니저 ↔ 교육과정 규칙 적용)."""
 
     list_display = ("provider", "username", "display_name", "role", "course", "cohort", "user", "last_login_at", "created_at")
     list_filter = ("provider", "role", "course")

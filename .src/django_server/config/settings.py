@@ -110,6 +110,8 @@ else:
     }
 
 LOGIN_URL = "/accounts/login/"
+# 브라우저를 닫으면 Django 세션(관리자 페이지 /admin/ 로그인 등)도 만료
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 
 # ── Password validation ───────────────────────────────────────
 AUTH_PASSWORD_VALIDATORS = [
@@ -212,12 +214,16 @@ CHAT_ANON_COOKIE = "readme_anon"                                       # 비로�
 
 # ── Discord OAuth2 (일반 사용자 로그인) ─────────────────────────
 # https://discord.com/developers/applications → OAuth2 에서 발급.
-# DISCORD_REDIRECT_URI는 Discord 앱 설정의 Redirects 목록과 정확히 일치해야 합니다.
 DISCORD_CLIENT_ID = os.getenv("DISCORD_CLIENT_ID", "")
 DISCORD_CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "")
-DISCORD_REDIRECT_URI = os.getenv(
-    "DISCORD_REDIRECT_URI", "http://localhost:8000/accounts/discord/callback/"
-)
+# 로그인 후 돌아올 주소. 쉼표로 여러 개 지정 가능 → 접속한 주소(host:port)와 같은 항목을 사용,
+# 맞는 항목이 없으면 첫 번째 항목. 각 주소는 Discord 앱의 Redirects 목록에도 똑같이 등록해야 합니다.
+#   예) DISCORD_REDIRECT_URI=http://localhost:8000/accounts/discord/callback/,http://192.168.0.161:8000/accounts/discord/callback/
+DISCORD_REDIRECT_URIS = [
+    u.strip() for u in os.getenv(
+        "DISCORD_REDIRECT_URI", "http://localhost:8000/accounts/discord/callback/"
+    ).split(",") if u.strip()
+]
 # 관리자 로그인(/accounts/login/)을 할 수 있는 Discord username (쉼표 구분, 대소문자 무시).
 # 이 Discord 계정으로 로그인한 상태에서 관리자 계정 로그인까지 해야 관리자 권한이 생깁니다.
 ADMIN_DISCORD_USERNAMES = {

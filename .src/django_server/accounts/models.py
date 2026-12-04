@@ -69,6 +69,8 @@ class SocialAccount(models.Model):
     )
     cohort = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="기수",
                                               help_text="매니저는 0")
+    onboarding_done = models.BooleanField(default=False, verbose_name="교육과정 선택 완료",
+                                          help_text="최초 로그인 시 교육과정 선택(미지정 포함)을 마쳤는지")
     last_login_at = models.DateTimeField(null=True, blank=True, verbose_name="마지막 로그인")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -88,6 +90,15 @@ class SocialAccount(models.Model):
     @property
     def cohort_label(self) -> str:
         return f"{self.cohort}기" if self.cohort is not None else ""
+
+    @property
+    def course_label(self) -> str:
+        """계정 관리 표시용: 미지정 / 매니저 / '과정명 n기'."""
+        if self.course is None:
+            return "미지정"
+        if self.course.is_system or self.cohort is None:
+            return self.course.name
+        return f"{self.course.name} {self.cohort}기"
 
     @property
     def name(self) -> str:
