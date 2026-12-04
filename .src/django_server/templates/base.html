@@ -27,12 +27,8 @@
 
       <ul class="nav-links">
         <li><a href="{% url 'books:list' %}" class="{% if request.resolver_match.app_name == 'books' and request.resolver_match.url_name == 'list' %}active{% endif %}">도서 목록</a></li>
-        {% if user.is_authenticated %}
+        {# 로그인·비로그인 모두 접근 (비로그인 채팅은 익명 쿠키로 24시간 보관) #}
         <li><a href="{% url 'chat:page' %}" class="{% if request.resolver_match.app_name == 'chat' %}active{% endif %}">AI 챗봇</a></li>
-        {% else %}
-        {# 비로그인 상태에서 AI 챗봇 클릭 → Discord 로그인 후 챗봇으로 복귀 #}
-        <li><a href="{% url 'accounts:discord_login' %}?next={% url 'chat:page' %}" class="{% if request.resolver_match.app_name == 'chat' %}active{% endif %}">AI 챗봇</a></li>
-        {% endif %}
         {% if can_manage %}
         <li><a href="{% url 'books:stats' %}" class="{% if request.resolver_match.url_name == 'stats' %}active{% endif %}">통계</a></li>
         <li><a href="{% url 'books:manage' %}" class="{% if request.resolver_match.app_name == 'books' and request.resolver_match.url_name in 'manage,add,edit' %}active{% endif %}">도서 관리</a></li>
