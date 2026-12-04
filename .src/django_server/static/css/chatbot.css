@@ -38,7 +38,6 @@
   flex-shrink: 0;
 }
 
-.cb-sidebar-close { display: none; }
 
 .cb-section-label {
   padding: 18px 20px 8px;
@@ -282,7 +281,6 @@
     transition: transform .25s ease;
   }
   .cb-layout.sidebar-open .cb-sidebar { transform: translateX(0); }
-  .cb-sidebar-close { display: flex; }
 
   .cb-backdrop {
     position: fixed;

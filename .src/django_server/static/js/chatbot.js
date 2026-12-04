@@ -312,8 +312,43 @@
   function openSidebar() { layout.classList.add("sidebar-open"); }
   function closeSidebar() { layout.classList.remove("sidebar-open"); }
   document.getElementById("cbSidebarOpen").addEventListener("click", openSidebar);
-  document.getElementById("cbSidebarClose").addEventListener("click", closeSidebar);
   document.getElementById("cbBackdrop").addEventListener("click", closeSidebar);
+
+  // 모바일 스와이프: 왼→오 = 채팅 목록 열기, 오→왼 = 채팅 화면으로 (목록 닫기)
+  (function () {
+    const mobile = window.matchMedia("(max-width: 768px)");
+    const MIN_DX = 60;          // 이만큼 이상 가로로 움직여야 스와이프로 인정
+    let startX = 0, startY = 0, tracking = false;
+
+    // 가로 스크롤이 되는 요소(코드 블록 등) 안에서 시작한 터치는 스크롤에 양보
+    function inHorizontalScroller(el) {
+      for (; el && el !== layout; el = el.parentElement) {
+        const ox = getComputedStyle(el).overflowX;
+        if ((ox === "auto" || ox === "scroll") && el.scrollWidth > el.clientWidth) return true;
+      }
+      return false;
+    }
+
+    layout.addEventListener("touchstart", (e) => {
+      tracking = mobile.matches && e.touches.length === 1 && !inHorizontalScroller(e.target);
+      if (!tracking) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+    }, { passive: true });
+
+    layout.addEventListener("touchend", (e) => {
+      if (!tracking) return;
+      tracking = false;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - startX;
+      const dy = t.clientY - startY;
+      if (Math.abs(dx) < MIN_DX || Math.abs(dx) < Math.abs(dy) * 1.5) return;  // 세로 스크롤은 무시
+      if (dx > 0) openSidebar();
+      else closeSidebar();
+    }, { passive: true });
+
+    layout.addEventListener("touchcancel", () => { tracking = false; }, { passive: true });
+  })();
 
   // ── 초기화 ────────────────────────────────────────────────
   (async function init() {
