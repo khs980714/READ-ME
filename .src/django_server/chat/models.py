@@ -63,16 +63,15 @@ class ChatMessage(models.Model):
         ASSISTANT = "assistant", "AI"
 
     class QuestionType(models.TextChoices):
-        """FastAPI 분류기(chains/classifier.py)가 실제로 반환하는 값과 일치시킴.
-
-        주의: 질문 유형 분류 체계 자체는 별도로 전면 개편 예정이므로, 여기서는
-        Admin 필터·표시가 실제 저장값을 인식하도록 값만 맞추고 구조는 바꾸지 않음.
-        """
+        """FastAPI 질문 분석기(chains/query_analyzer.py)의 intent 값 (workspace/1207_chatbot.md §2)."""
         KEYWORD_SEARCH        = "keyword_search",        "도서 목록 조회"
         SPECIFIC_SEARCH       = "specific_search",        "특정 기술·키워드 탐색"
         GOAL_ORIENTED         = "goal_oriented",           "진로·목적 큐레이션"
         CAREER_CERTIFICATION  = "career_certification",    "자격증·포트폴리오"
         LEVEL_BASED           = "level_based",             "수준별 추천"
+        BOOK_DETAIL           = "book_detail",             "특정 도서 설명"
+        TOC_LOOKUP            = "toc_lookup",              "목차·세부 주제 검색"
+        COMPARE               = "compare",                 "도서 비교"
         OUT_OF_SCOPE          = "out_of_scope",             "도서 무관"
 
     session = models.ForeignKey(ChatSession, on_delete=models.CASCADE, related_name="messages", verbose_name="세션")
@@ -81,6 +80,10 @@ class ChatMessage(models.Model):
     question_type = models.CharField(
         max_length=20, choices=QuestionType.choices, blank=True, verbose_name="질문 유형",
         help_text="assistant 메시지에만 설정"
+    )
+    blocks = models.JSONField(
+        null=True, blank=True, verbose_name="응답 블록",
+        help_text="assistant 응답 봉투 {schema_version, intent, format, blocks}. 도서 정보는 조회 시 채움",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 

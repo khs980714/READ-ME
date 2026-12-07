@@ -35,15 +35,28 @@ def _truncate(text: str, max_chars: int = _MAX_EMBED_CHARS) -> str:
     return truncated
 
 
-@lru_cache(maxsize=1)
-def get_llm() -> ChatOpenAI:
-    """NVIDIA NIM LLM (OpenAI 호환)."""
+@lru_cache(maxsize=4)
+def get_llm(role: str = "answer") -> ChatOpenAI:
+    """NVIDIA NIM LLM (OpenAI 호환).
+
+    role:
+      - "answer":   답변 작성기 · 난이도/카테고리 분류 (NVIDIA_LLM_MODEL)
+      - "analyzer": 질문 분석기 (NVIDIA_ANALYZER_MODEL, 비어 있으면 NVIDIA_LLM_MODEL)
+    """
+    model = settings.NVIDIA_LLM_MODEL
+    temperature, max_tokens = 0.3, 2048
+    if role == "analyzer":
+        model = settings.NVIDIA_ANALYZER_MODEL or settings.NVIDIA_LLM_MODEL
+        temperature, max_tokens = 0.0, 512
     return ChatOpenAI(
-        model=settings.NVIDIA_LLM_MODEL,
+        model=model,
         api_key=settings.NVIDIA_API_KEY,
         base_url=settings.NVIDIA_NIM_BASE_URL,
-        temperature=0.3,
-        max_tokens=2048,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        timeout=45,
+        max_retries=1,
+        extra_body={"chat_template_kwargs": {"enable_thinking": settings.LLM_ENABLE_THINKING}},
     )
 
 

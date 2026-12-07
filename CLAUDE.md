@@ -29,6 +29,13 @@ docker exec read-me-backend-1 python manage.py migrate
 # 도서 초기 적재 (data.csv → DB, 최초 1회)
 docker exec read-me-backend-1 python manage.py load_books
 
+# 임베딩 모델 변경 후 전체 재생성
+docker exec read-me-backend-1 python manage.py reembed_books
+
+# 챗봇 테스트
+docker exec read-me-backend-1 python manage.py test chat --keepdb
+docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_blocks
+
 # 도서 데이터 수집 (교보문고 → LLM → 임베딩) — 관리자 웹 UI(/pipeline/) 또는 run_pipeline 커맨드로 실행
 ```
 
@@ -39,10 +46,12 @@ docker exec read-me-backend-1 python manage.py load_books
 | 변수 | 설명 |
 |---|---|
 | `DATABASE_URL` | `postgresql://readme:readme1234@db:5432/readme_db` |
-| `NVIDIA_NIM_BASE_URL` / `NVIDIA_LLM_MODEL` | LLM 엔드포인트 (난이도 분류) |
+| `NVIDIA_NIM_BASE_URL` / `NVIDIA_LLM_MODEL` | LLM 엔드포인트 (챗봇 분석기·작성기, 난이도 분류). `NVIDIA_ANALYZER_MODEL`로 분석기만 분리 가능 |
 | `NVIDIA_EMBEDDING_MODEL` / `NVIDIA_API_KEY` | 임베딩 생성 |
 | `LANGCHAIN_API_KEY` / `LANGCHAIN_PROJECT` | LangSmith 트레이싱 |
 | `MODEL_SERVER_URL` | Django → FastAPI URL (`http://fastapi_server:8001`) |
+| `INTERNAL_API_TOKEN` | Django → FastAPI 내부 인증 (`X-Internal-Token`). 배포 시 필수 |
+| `CHAT_RATE_PER_MINUTE` / `CHAT_RATE_PER_DAY` | 챗봇 사용량 제한 (소유자 기준, IP는 3배) |
 
 ---
 
@@ -50,7 +59,8 @@ docker exec read-me-backend-1 python manage.py load_books
 
 - **BookList / Book 분리**: 동일 책의 여러 도서 코드를 `BookList`(마스터)에 연결. 수정 시 `Book`이 아닌 `book_list`를 통해 접근.
 - **임베딩은 BookList 단위**: `book_embeddings`는 `book_list_id` FK. 동일 책 중복 임베딩 방지.
-- **질문 분류 유형**: `keyword_search` / `specific_search` / `goal_oriented` / `career_certification` / `level_based` / `out_of_scope`
+- **질문 분류 유형**: `keyword_search` / `specific_search` / `goal_oriented` / `career_certification` / `level_based` / `book_detail` / `toc_lookup` / `compare` / `out_of_scope` (분석기 `chains/query_analyzer.py`)
+- **응답 = 블록 JSON**: LLM은 `book_list_id`만 고르고 도서 표시 값은 Django(`books.services.book_cards_payload`)가 채움. 양식 추가 시 `schemas/blocks.py` · `formats/registry.py` · `prompts/composer/formats/*.md` · `static/js/chatbot_blocks.js` 네 곳을 함께 수정 (설계: `workspace/1207_chatbot.md`)
 - **추천 카드**: 최대 3권 노출, 초과분은 "더보기" 모달. 모바일도 동일.
 - **데이터 수집 파이프라인**: 교보문고 스크래핑 → LLM 난이도 분류 → 임베딩 생성. Naver API 미사용.
 

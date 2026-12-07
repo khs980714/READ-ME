@@ -16,11 +16,10 @@ READ:ME FastAPI 서버 부하 테스트 (Locust)
 
 주요 시나리오:
     - /health             : 서버 상태 확인 (가중치 낮음)
-    - /chat/message       : 동기 챗 응답 (5가지 질문 유형 고루 사용)
-    - /chat/message/stream: SSE 스트리밍 챗 (실제 UX와 동일)
+    - /chat/respond       : 챗봇 응답 (질문 유형 고루 사용)
 """
 
-import json
+import os
 import random
 
 from locust import HttpUser, between, task
@@ -71,6 +70,10 @@ _WEIGHTED_QUESTIONS = (
 )
 
 
+# INTERNAL_API_TOKEN 이 설정된 서버면 같은 값을 환경변수로 넘겨야 합니다.
+_HEADERS = {"X-Internal-Token": os.getenv("INTERNAL_API_TOKEN", ""), "X-Owner-Key": "locust"}
+
+
 class ChatUser(HttpUser):
     """일반 사용자 시뮬레이션: 동기 챗 + 스트리밍 + 헬스체크 혼합."""
 
@@ -80,90 +83,28 @@ class ChatUser(HttpUser):
     def health_check(self):
         self.client.get("/health", name="/health")
 
-    @task(6)
-    def chat_message(self):
-        """동기 챗 요청 — /chat/message"""
+    @task(9)
+    def chat_respond(self):
+        """챗봇 응답 — /chat/respond (Django가 호출하는 경로와 동일)"""
         question = random.choice(_WEIGHTED_QUESTIONS)
         self.client.post(
-            "/chat/message",
+            "/chat/respond",
             json={"message": question, "history": []},
-            name="/chat/message",
+            headers=_HEADERS,
+            name="/chat/respond",
         )
-
-    @task(3)
-    def chat_message_stream(self):
-        """SSE 스트리밍 요청 — /chat/message/stream
-        스트리밍 청크를 소비해 실제 클라이언트 동작을 모사합니다.
-        """
-        question = random.choice(_WEIGHTED_QUESTIONS)
-        with self.client.post(
-            "/chat/message/stream",
-            json={"message": question, "history": []},
-            stream=True,
-            name="/chat/message/stream",
-            catch_response=True,
-        ) as resp:
-            if resp.status_code != 200:
-                resp.failure(f"HTTP {resp.status_code}")
-            else:
-                received = 0
-                try:
-                    for raw_line in resp.iter_lines():
-                        line = raw_line.decode("utf-8") if isinstance(raw_line, bytes) else raw_line
-                        if line:
-                            received += 1
-                except Exception:
-                    # SSE 서버가 연결을 닫으면 ChunkedEncodingError 발생 — 정상 종료로 처리
-                    pass
-                # 200 응답을 받았으면 본문 길이와 무관하게 성공 (SSE 특성상 연결 조기 종료 발생)
-                resp.success()
-
-    @task(2)
-    def chat_with_history(self):
-        """이전 대화 히스토리가 있는 챗 요청 (슬라이딩 윈도우 테스트)."""
-        history = [
-            {"role": "user", "content": "파이썬 책 추천해줘"},
-            {"role": "assistant", "content": "파이썬 기초 도서로 '파이썬 완전정복'을 추천드립니다."},
-        ]
-        question = random.choice(_QUESTIONS["specific_search"] + _QUESTIONS["level_based"])
-        self.client.post(
-            "/chat/message",
-            json={"message": question, "history": history},
-            name="/chat/message (with history)",
-        )
-
 
 class HeavyUser(HttpUser):
-    """동시 다발 스트리밍 집중 테스트 (SSE 연결 유지 시간 측정)."""
+    """동시 다발 집중 테스트 (요청 간 대기 짧게)."""
 
     wait_time = between(0.5, 1.5)
 
     @task
-    def stream_only(self):
+    def respond_only(self):
         question = random.choice(_ALL_QUESTIONS)
-        with self.client.post(
-            "/chat/message/stream",
+        self.client.post(
+            "/chat/respond",
             json={"message": question, "history": []},
-            stream=True,
-            name="/chat/message/stream [heavy]",
-            catch_response=True,
-        ) as resp:
-            if resp.status_code != 200:
-                resp.failure(f"HTTP {resp.status_code}")
-            else:
-                try:
-                    for raw_line in resp.iter_lines():
-                        line = raw_line.decode("utf-8") if isinstance(raw_line, bytes) else raw_line
-                        if line and line.startswith("data:"):
-                            raw = line[5:].strip()
-                            try:
-                                payload = json.loads(raw)
-                                if payload.get("type") == "done":
-                                    break
-                            except json.JSONDecodeError:
-                                pass
-                except Exception:
-                    # SSE 서버가 연결을 닫으면 ChunkedEncodingError 발생 — 정상 종료로 처리
-                    pass
-                # 200 응답을 받았으면 성공 (SSE 특성상 연결 조기 종료 발생)
-                resp.success()
+            headers=_HEADERS,
+            name="/chat/respond [heavy]",
+        )

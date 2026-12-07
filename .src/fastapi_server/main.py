@@ -1,8 +1,12 @@
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+import hmac
+import logging
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
@@ -74,11 +78,35 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+_PUBLIC_PATHS = {"/health"}
+
+
+@app.middleware("http")
+async def require_internal_token(request: Request, call_next):
+    """Django 외의 호출을 차단합니다 (X-Internal-Token 헤더 검증).
+
+    /embed/book 은 book_embeddings 를 덮어쓰고 /chat/* 는 LLM 비용을 발생시키므로,
+    포트가 외부에 노출돼도 토큰 없이는 호출할 수 없게 합니다.
+    INTERNAL_API_TOKEN 이 비어 있으면 로컬 개발 편의를 위해 검사를 건너뜁니다.
+    """
+    token = settings.INTERNAL_API_TOKEN
+    if token and request.url.path not in _PUBLIC_PATHS:
+        given = request.headers.get("x-internal-token", "")
+        if not hmac.compare_digest(given, token):
+            return JSONResponse({"detail": "unauthorized"}, status_code=401)
+    return await call_next(request)
+
+
+if not settings.INTERNAL_API_TOKEN:
+    logging.getLogger(__name__).warning(
+        "INTERNAL_API_TOKEN 미설정 — 모델 서버 API가 인증 없이 열려 있습니다 (로컬 개발 전용)."
+    )
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.ALLOWED_ORIGINS,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 app.include_router(chat.router, prefix="/chat", tags=["chat"])

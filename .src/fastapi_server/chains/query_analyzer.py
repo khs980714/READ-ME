@@ -1,0 +1,55 @@
+"""질문 분석기 — intent·키워드·수준·목표 등을 JSON으로 추출 (workspace/1207_chatbot.md §5-1).
+
+LLM 실패 시에도 대화가 끊기지 않도록 정규식 기반 최소 분석으로 대체합니다.
+"""
+
+import logging
+import re
+
+from langchain_core.messages import HumanMessage
+from openai import RateLimitError
+
+from chains.llm_json import invoke_json, load_prompt_file, prompt_version
+from chains.search import BOOK_CODE_RE
+from schemas.analysis import QueryAnalysis
+
+logger = logging.getLogger(__name__)
+
+_PROMPT = load_prompt_file("analyzer.md")
+ANALYZER_PROMPT_VERSION = prompt_version(_PROMPT)
+
+_LIST_RE = re.compile(r"(?:도서|책)\s*(?:조회|목록)|조회|(?:도서|책)\s*(?:이\s*)?있(?:어|나요|나|습니까|는지)|보여")
+_LEVEL_WORDS = {"입문": "입문", "초보": "입문", "기초": "입문", "초급": "초급", "중급": "중급", "고급": "고급", "심화": "고급"}
+
+
+def _format_history(history: list[dict], limit: int = 4) -> str:
+    lines = []
+    for h in history[-limit:]:
+        role = "사용자" if h.get("role") == "user" else "챗봇"
+        content = " ".join((h.get("content") or "").split())[:300]
+        lines.append(f"{role}: {content}")
+    return "\n".join(lines) if lines else "(없음)"
+
+
+def fallback_analysis(question: str) -> QueryAnalysis:
+    """LLM 없이 만드는 최소 분석 (분석기 장애 대비)."""
+    if BOOK_CODE_RE.search(question):
+        return QueryAnalysis(intent="book_detail", mentioned_books=[m.group(1) for m in BOOK_CODE_RE.finditer(question)])
+    if _LIST_RE.search(question):
+        return QueryAnalysis(intent="keyword_search")
+    level = next((v for k, v in _LEVEL_WORDS.items() if k in question), None)
+    if level:
+        return QueryAnalysis(intent="level_based", level=level)
+    return QueryAnalysis(intent="specific_search", confidence=0.7)
+
+
+async def analyze_question(question: str, history: list[dict]) -> QueryAnalysis:
+    prompt = _PROMPT.replace("{{history}}", _format_history(history)).replace("{{question}}", question)
+    try:
+        data = await invoke_json("analyzer", [HumanMessage(content=prompt)])
+        return QueryAnalysis.model_validate(data)
+    except RateLimitError:
+        raise
+    except Exception as exc:  # 파싱·검증·네트워크 오류 → 규칙 기반 대체
+        logger.warning("질문 분석 실패, 규칙 기반으로 대체: %s", exc)
+        return fallback_analysis(question)

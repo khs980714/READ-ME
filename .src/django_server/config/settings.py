@@ -211,6 +211,10 @@ CHAT_ANON_TTL = timedelta(hours=24)                                    # 비로�
 CHAT_USER_TTL = timedelta(days=183)                                    # 로그인: 마지막 대화 후 약 6개월
 CHAT_MESSAGE_MAX_LENGTH = 2000                                         # 메시지 1건 최대 글자 수
 CHAT_ANON_COOKIE = "readme_anon"                                       # 비로그인 익명 키 쿠키
+# 챗봇 사용량 제한 — LLM 비용·남용 방지. 소유자(계정/익명 키)와 IP 각각에 적용
+# (익명 쿠키를 지워 가며 우회하는 경우를 IP 한도로 막음, IP 한도는 소유자 한도의 3배)
+CHAT_RATE_PER_MINUTE = int(os.getenv("CHAT_RATE_PER_MINUTE", "10"))
+CHAT_RATE_PER_DAY = int(os.getenv("CHAT_RATE_PER_DAY", "200"))
 
 # ── Discord OAuth2 (일반 사용자 로그인) ─────────────────────────
 # https://discord.com/developers/applications → OAuth2 에서 발급.
@@ -234,4 +238,7 @@ ADMIN_DISCORD_USERNAMES = {
 
 # ── External services ─────────────────────────────────────────
 MODEL_SERVER_URL = os.getenv("MODEL_SERVER_URL", "http://localhost:8001")
+# Django → FastAPI 내부 호출 인증 토큰 (FastAPI와 같은 값). config/model_server.py 참고
+INTERNAL_API_TOKEN = os.getenv("INTERNAL_API_TOKEN", "")
+CHAT_MODEL_TIMEOUT = float(os.getenv("CHAT_MODEL_TIMEOUT", "60"))      # 챗봇 응답 대기 상한(초)
 

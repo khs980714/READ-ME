@@ -213,42 +213,159 @@ async def upsert_embedding(book_list_id: int, embedding: list[float]) -> None:
     await asyncio.to_thread(_upsert_embedding_sync, book_list_id, embedding)
 
 
-# ── 키워드(제목) 검색 ──────────────────────────────────────────
+# ── 키워드 검색 / 직접 조회 / 후보 컨텍스트 ─────────────────────────
 
-_KEYWORD_SEARCH_SQL = """
-    SELECT
-        bl.id,
-        bl.title,
-        bl.difficulty,
-        bl.thumbnail_url,
-        1.0 AS score,
-        bl.publication_year,
-        bl.edition,
-        (SELECT b.book_code FROM books b WHERE b.book_list_id = bl.id AND b.is_active = true ORDER BY b.book_code LIMIT 1) AS book_code
+_ACTIVE_EXISTS = "EXISTS (SELECT 1 FROM books b WHERE b.book_list_id = bl.id AND b.is_active = true)"
+
+
+def escape_like(value: str) -> str:
+    """ILIKE 패턴의 와일드카드(%, _)와 이스케이프 문자를 리터럴로 취급하도록 이스케이프."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+_KEYWORD_SEARCH_SQL = f"""
+    SELECT bl.id
     FROM book_list bl
-    WHERE EXISTS (
-        SELECT 1 FROM books b
-        WHERE b.book_list_id = bl.id AND b.is_active = true
-    )
-      AND (bl.title ILIKE %s OR bl.description ILIKE %s)
-    ORDER BY bl.title
+    WHERE {_ACTIVE_EXISTS}
+      AND (
+            bl.title ILIKE %(p)s
+         OR bl.subtitle ILIKE %(p)s
+         OR EXISTS (
+              SELECT 1 FROM book_list_categories blc JOIN categories c ON c.id = blc.category_id
+              WHERE blc.book_list_id = bl.id AND c.name ILIKE %(p)s
+            )
+      )
+    ORDER BY
+      CASE bl.difficulty WHEN '입문' THEN 0 WHEN '초급' THEN 1 WHEN '중급' THEN 2 WHEN '고급' THEN 3 ELSE 4 END,
+      bl.publication_year DESC NULLS LAST, bl.title
 """
 
 
-def _keyword_search_sync(keyword: str) -> list[dict]:
-    """제목·설명 ILIKE 검색 (동기). limit 없이 전체 결과 반환.
-
-    동일 제목의 개정판이 먼저 노출되도록 최신 연도 + 개정판 우선 정렬 적용.
-    """
-    pattern = f"%{keyword}%"
+def _keyword_search_sync(keyword: str) -> list[int]:
+    pattern = f"%{escape_like(keyword)}%"
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(_KEYWORD_SEARCH_SQL, (pattern, pattern))
-            rows = cur.fetchall()
-    books = _rows_to_dicts(rows)
-    return sorted(books, key=_make_sort_key(False), reverse=True)
+            cur.execute(_KEYWORD_SEARCH_SQL, {"p": pattern})
+            return [r[0] for r in cur.fetchall()]
 
 
-async def keyword_search(keyword: str) -> list[dict]:
-    """제목·설명 ILIKE 검색 (async). limit 없이 전체 결과 반환."""
+async def keyword_search(keyword: str) -> list[int]:
+    """제목·부제·카테고리명 ILIKE 검색 → book_list_id 목록 (난이도·최신순)."""
     return await asyncio.to_thread(_keyword_search_sync, keyword)
+
+
+def _find_by_codes_sync(codes: list[str]) -> list[int]:
+    if not codes:
+        return []
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT DISTINCT ON (book_list_id) book_list_id, book_code FROM books "
+                "WHERE upper(book_code) = ANY(%s) AND is_active = true ORDER BY book_list_id, book_code",
+                ([c.upper() for c in codes],),
+            )
+            found = {code.upper(): bl_id for bl_id, code in cur.fetchall()}
+    # 질문에 나온 순서 유지
+    out: list[int] = []
+    for c in codes:
+        bl_id = found.get(c.upper())
+        if bl_id and bl_id not in out:
+            out.append(bl_id)
+    return out
+
+
+async def find_by_codes(codes: list[str]) -> list[int]:
+    """도서 코드(D-001 등) → book_list_id. 같은 책의 다른 코드는 하나로 합침."""
+    return await asyncio.to_thread(_find_by_codes_sync, codes)
+
+
+def _find_by_title_sync(token_groups: list[list[str]], limit: int) -> list[int]:
+    """token_groups의 각 그룹(동의어 묶음) 중 하나 이상이 모두 제목에 들어 있는 도서."""
+    groups = [[ "".join(t.lower().split()) for t in g if len("".join(t.split())) >= 2] for g in token_groups]
+    groups = [g for g in groups if g]
+    if not groups:
+        return []
+    conds, params = [], []
+    for g in groups:
+        conds.append("(" + " OR ".join(["_t LIKE %s"] * len(g)) + ")")
+        params.extend(f"%{escape_like(t)}%" for t in g)
+    sql = f"""
+        SELECT id FROM (
+            SELECT bl.id, bl.title, bl.publication_year,
+                   replace(lower(bl.title || coalesce(bl.subtitle, '')), ' ', '') AS _t
+            FROM book_list bl WHERE {_ACTIVE_EXISTS}
+        ) x
+        WHERE {" AND ".join(conds)}
+        ORDER BY length(title), publication_year DESC NULLS LAST
+        LIMIT %s
+    """
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (*params, limit))
+            return [r[0] for r in cur.fetchall()]
+
+
+async def find_by_title(token_groups: list[list[str]], limit: int = 5) -> list[int]:
+    """단어(동의어 묶음)가 모두 들어간 제목 → book_list_id 목록 (공백·대소문자 무시, 짧은 제목 우선)."""
+    return await asyncio.to_thread(_find_by_title_sync, token_groups, limit)
+
+
+def _toc_candidates_sync(terms: list[str], limit: int) -> list[tuple[int, str]]:
+    if not terms:
+        return []
+    patterns = [f"%{escape_like(t)}%" for t in terms]
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT bl.id, bl.toc FROM book_list bl
+                WHERE {_ACTIVE_EXISTS} AND bl.toc <> '' AND bl.toc ILIKE ANY(%s)
+                ORDER BY bl.publication_year DESC NULLS LAST
+                LIMIT %s
+                """,
+                (patterns, limit),
+            )
+            return cur.fetchall()
+
+
+async def toc_candidates(terms: list[str], limit: int = 40) -> list[tuple[int, str]]:
+    """목차에 terms 중 하나라도 포함된 도서 (book_list_id, toc)."""
+    return await asyncio.to_thread(_toc_candidates_sync, terms, limit)
+
+
+_CONTEXT_SQL = """
+    SELECT
+        bl.id, bl.title, bl.subtitle, bl.edition, bl.difficulty, bl.publication_year,
+        left(bl.description, %(desc_len)s),
+        CASE WHEN %(with_toc)s THEN bl.toc ELSE '' END,
+        coalesce((SELECT array_agg(c.name ORDER BY c.name) FROM book_list_categories blc
+                  JOIN categories c ON c.id = blc.category_id WHERE blc.book_list_id = bl.id), '{}'),
+        (SELECT count(*) FROM books b WHERE b.book_list_id = bl.id AND b.is_active = true)
+    FROM book_list bl
+    WHERE bl.id = ANY(%(ids)s)
+"""
+
+
+def _fetch_book_context_sync(ids: list[int], desc_len: int, with_toc: bool) -> dict[int, dict]:
+    if not ids:
+        return {}
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(_CONTEXT_SQL, {"ids": list(ids), "desc_len": desc_len, "with_toc": with_toc})
+            rows = cur.fetchall()
+    out = {}
+    for r in rows:
+        if not r[9]:  # 활성 소장본 없음
+            continue
+        out[r[0]] = {
+            "book_list_id": r[0], "title": r[1], "subtitle": r[2] or "", "edition": r[3] or "",
+            "difficulty": r[4] or "미분류", "publication_year": r[5],
+            "description": " ".join((r[6] or "").split()), "toc": r[7] or "",
+            "categories": list(r[8] or []), "copies": int(r[9]),
+        }
+    return out
+
+
+async def fetch_book_context(ids: list[int], desc_len: int = 300, with_toc: bool = False) -> dict[int, dict]:
+    """LLM 후보 컨텍스트용 도서 정보 (소개 앞부분·카테고리·비치 권수, 선택적으로 목차)."""
+    return await asyncio.to_thread(_fetch_book_context_sync, ids, desc_len, with_toc)

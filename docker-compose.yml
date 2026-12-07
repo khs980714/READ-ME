@@ -33,8 +33,9 @@ services:
     build:
       context: .
       dockerfile: docker/fastapi/Dockerfile
+    # 모델 서버는 Django만 호출 → 호스트 외부로 노출하지 않음 (로컬 디버깅은 localhost:8001로 가능)
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
     env_file: .env
     volumes:
       - ./.src/fastapi_server:/app

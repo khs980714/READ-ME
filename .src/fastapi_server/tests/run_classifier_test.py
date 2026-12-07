@@ -19,7 +19,12 @@ from pathlib import Path
 # 프로젝트 루트를 모듈 경로에 추가
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from chains.classifier import classify_question
+from chains.query_analyzer import analyze_question
+
+
+async def classify_question(question: str) -> str:
+    """분석기(chains/query_analyzer.py)의 intent만 사용. 신규 intent(book_detail 등)도 그대로 반환."""
+    return (await analyze_question(question, [])).intent
 
 TEST_CASES_PATH = Path(__file__).parent / "classifier_test_cases.json"
 RESULTS_MD_PATH = Path(__file__).parent / "classifier_results.md"

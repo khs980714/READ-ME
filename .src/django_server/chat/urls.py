@@ -3,8 +3,7 @@ from . import views
 
 app_name = "chat"
 
-# 챗봇 페이지 + 채팅 저장 API.
-# (기존 send_message / stream_message LLM API는 feature/AI-Search 브랜치에서 연동 예정)
+# 챗봇 페이지 + 채팅 API (메시지 전송 시 FastAPI /chat/respond 호출).
 urlpatterns = [
     path("", views.chatbot_page, name="page"),
     path("api/sessions/", views.api_sessions, name="api_sessions"),

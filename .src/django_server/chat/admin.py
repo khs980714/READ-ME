@@ -5,6 +5,7 @@ from .models import ChatSession, ChatMessage, ChatRecommendation
 class ChatMessageInline(admin.TabularInline):
     model = ChatMessage
     extra = 0
+    fields = ("role", "content", "question_type", "created_at")
     readonly_fields = ("role", "content", "question_type", "created_at")
     can_delete = False
 

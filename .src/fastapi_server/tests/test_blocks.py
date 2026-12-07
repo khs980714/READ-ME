@@ -1,0 +1,231 @@
+"""응답 블록 검증·정리, 목차 분할, 양식 선택 단위 테스트 (DB·LLM 불필요).
+
+    docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_blocks -v
+"""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from chains.composer import fallback_cards, sanitize  # noqa: E402
+from chains.editions import latest_editions, series_key  # noqa: E402
+from chains.toc import match_toc, split_toc  # noqa: E402
+from formats.registry import pick_format  # noqa: E402
+from schemas.analysis import QueryAnalysis  # noqa: E402
+from schemas.blocks import BlockAdapter  # noqa: E402
+
+
+class SanitizeTest(unittest.TestCase):
+    def test_removes_ids_not_in_candidates_and_duplicates(self):
+        raw = {"blocks": [
+            {"type": "text", "content": "안내"},
+            {"type": "book_cards", "items": [
+                {"book_list_id": 1, "reason": "a"},
+                {"book_list_id": 999, "reason": "지어낸 책"},
+                {"book_list_id": 1, "reason": "중복"},
+                {"book_list_id": 2, "reason": "b"},
+            ]},
+            {"type": "followups", "suggestions": ["다음"]},
+        ]}
+        blocks, stats = sanitize(raw, "book_cards", {1, 2})
+        cards = next(b for b in blocks if b["type"] == "book_cards")
+        self.assertEqual([i["book_list_id"] for i in cards["items"]], [1, 2])
+        self.assertEqual(stats["ids"], 2)
+
+    def test_reorders_and_drops_unknown_types(self):
+        raw = {"blocks": [
+            {"type": "followups", "suggestions": ["x"]},
+            {"type": "book_cards", "items": [{"book_list_id": 1, "reason": "a"}]},
+            {"type": "comparison", "book_list_ids": [1, 2], "criteria": ["a"], "cells": [["x", "y"]]},
+            {"type": "text", "content": "먼저"},
+            {"type": "html", "content": "<script>"},
+        ]}
+        blocks, stats = sanitize(raw, "book_cards", {1, 2})
+        self.assertEqual([b["type"] for b in blocks], ["text", "book_cards", "followups"])
+        self.assertEqual(stats["blocks"], 2)
+
+    def test_roadmap_two_text_slots(self):
+        raw = {"blocks": [
+            {"type": "text", "content": "공감"},
+            {"type": "roadmap", "target": "백엔드", "stages": [
+                {"order": 5, "title": "1", "goal": "g", "items": [{"book_list_id": 9, "reason": "없는 책"}]},
+                {"order": 7, "title": "2", "goal": "g", "items": [{"book_list_id": 1, "reason": "a"}]},
+            ]},
+            {"type": "text", "content": "조언"},
+            {"type": "followups", "suggestions": ["x"]},
+        ]}
+        blocks, _ = sanitize(raw, "roadmap", {1})
+        self.assertEqual([b["type"] for b in blocks], ["text", "roadmap", "text", "followups"])
+        stages = blocks[1]["stages"]
+        self.assertEqual(len(stages), 1)          # 후보 외 책만 있던 단계 제거
+        self.assertEqual(stages[0]["order"], 1)   # 순번 다시 매김
+
+    def test_declined_empty_main_becomes_notice(self):
+        raw = {"blocks": [
+            {"type": "text", "content": "라운지에 해당 도서가 없습니다."},
+            {"type": "toc_match", "query_topic": "Rust", "matches": []},
+            {"type": "followups", "suggestions": ["파이썬 책"]},
+        ]}
+        blocks, _ = sanitize(raw, "toc_match", {1})
+        self.assertEqual([b["type"] for b in blocks], ["notice", "followups"])
+
+    def test_comparison_with_unknown_book_is_dropped(self):
+        raw = {"blocks": [{"type": "comparison", "book_list_ids": [1, 5], "criteria": ["a"], "cells": [["x", "y"]]}]}
+        blocks, _ = sanitize(raw, "comparison", {1, 2})
+        self.assertEqual(blocks, [])
+
+    def test_fallback_cards_valid(self):
+        env = fallback_cards("specific_search", [{"book_list_id": 3}])
+        for b in env["blocks"]:
+            BlockAdapter.validate_python(b)
+
+
+class SchemaTest(unittest.TestCase):
+    def test_long_strings_are_clipped_not_rejected(self):
+        b = BlockAdapter.validate_python({"type": "text", "content": "가" * 1000})
+        self.assertLessEqual(len(b.content), 400)
+
+    def test_comparison_cells_are_reshaped(self):
+        b = BlockAdapter.validate_python({
+            "type": "comparison", "book_list_ids": [1, 2, 3],
+            "criteria": ["대상", "범위"], "cells": [["a", "b"]],
+        })
+        self.assertEqual(b.cells, [["a", "b", "정보 부족"], ["정보 부족"] * 3])
+
+    def test_analysis_rejects_unknown_values(self):
+        a = QueryAnalysis.model_validate({
+            "intent": "hack", "domains": ["웹 개발", "요리"], "level": "초보",
+            "level_range": ["중급", "입문"], "confidence": "9",
+        })
+        self.assertEqual(a.intent, "specific_search")
+        self.assertEqual(a.domains, ["웹 개발"])
+        self.assertIsNone(a.level)
+        self.assertEqual(a.level_range, ["입문", "중급"])
+        self.assertEqual(a.confidence, 1.0)
+
+
+class TocFullTest(unittest.TestCase):
+    TOC = "Chapter 01 시작\n\n01-1 설명\t\n__컴퓨터\n[확인문제]\n[3가지 키워드로 정리하는 핵심 포인트]\n[좀 더 알아보기] 실수 해결\n01-2 준비\n__설치\nChapter 02 자료형\n02-1 문자열\n"
+
+    def test_tree(self):
+        from chains.toc import toc_tree
+        t = toc_tree(self.TOC)
+        self.assertEqual([c["title"] for c in t], ["Chapter 01 시작", "Chapter 02 자료형"])
+        self.assertEqual(t[0]["sections"][0], {"title": "01-1 설명", "items": ["컴퓨터", "[좀 더 알아보기] 실수 해결"]})
+        self.assertEqual(t[0]["sections"][1]["title"], "01-2 준비")
+        b = BlockAdapter.validate_python({"type": "toc_full", "book_list_id": 1, "chapters": t})
+        self.assertEqual(len(b.chapters), 2)
+
+    def test_edition_words_stripped_from_title(self):
+        from chains.search import _EDITION_STRIP_RE
+        self.assertEqual(" ".join(_EDITION_STRIP_RE.sub(" ", "혼자 공부하는 파이썬 개정판").split()), "혼자 공부하는 파이썬")
+        self.assertEqual(" ".join(_EDITION_STRIP_RE.sub(" ", "이펙티브 자바 3/E").split()), "이펙티브 자바")
+
+    def test_topic_terms_drop_title_words(self):
+        from chains.search import topic_terms
+        from schemas.analysis import QueryAnalysis
+        a = QueryAnalysis(intent="toc_lookup", keywords=["Python", "클래스"])
+        terms = topic_terms(a, "혼자 공부하는 파이썬 개정판")
+        self.assertIn("클래스", terms)
+        self.assertNotIn("Python", terms)
+
+    def test_tree_formats(self):
+        from chains.toc import toc_tree
+        def shape(toc):
+            return [(c["kind"], c["title"], [(x["title"], len(x["items"])) for x in c["sections"]]) for c in toc_tree(toc)]
+        # 1장 / 01 (번호 절)
+        self.assertEqual(shape("1장 관계형 DB\n01 데이터의 시대\n02 구성 요소\n2장 실습"),
+                         [("chapter", "1장 관계형 DB", [("01 데이터의 시대", 0), ("02 구성 요소", 0)]), ("chapter", "2장 실습", [])])
+        # Do it!: 첫째마당 / 01 / 01-1 / __01장 되새김 문제
+        self.assertEqual(shape("첫째마당 시작\n01 웹\n__01-1 사이트\n__01장 되새김 문제\n02 개발"),
+                         [("part", "첫째마당 시작", []), ("chapter", "01 웹", [("01-1 사이트", 1)]), ("chapter", "02 개발", [])])
+        # PART / CHAPTER / 쪽 번호 / 번호 없는 항목
+        self.assertEqual(shape("PART I 소개\nCHAPTER 01 소개 _ 3\n관리 방법 _ 3\nSRE의 신조 _ 8\nCHAPTER 02 환경 15\n하드웨어 _ 15"),
+                         [("part", "PART I 소개", []), ("chapter", "CHAPTER 01 소개", [("", 2)]), ("chapter", "CHAPTER 02 환경", [("", 1)])])
+        # ▣ 01장: / 절(일반 줄) / - 항목
+        self.assertEqual(shape("▣ 01장: 협력\n협력하는 사람들\n- 커피 공화국\n- 요청과 응답\n역할, 책임"),
+                         [("chapter", "01장: 협력", [("협력하는 사람들", 2), ("역할, 책임", 0)])])
+        # __절 / ____항목
+        self.assertEqual(shape("1장. 개요\n__클라우드\n____아키텍처\n____최적화\n__AWS 클라우드"),
+                         [("chapter", "1장. 개요", [("클라우드", 2), ("AWS 클라우드", 0)])])
+
+    def test_wants_full_toc(self):
+        from chains.search import wants_full_toc
+        for q in ("혼자 공부하는 파이썬 개정판 목차 알려줘", "이펙티브 자바 목차 좀 보여줘", "혼공 파이썬 목차", "D-001 목차가 어떻게 돼?"):
+            self.assertTrue(wants_full_toc(q), q)
+        for q in ("혼공 파이썬 목차에 클래스 나와?", "도커 컴포즈 다루는 책 있어?"):
+            self.assertFalse(wants_full_toc(q), q)
+
+
+class TocChaptersTest(unittest.TestCase):
+    def test_joined_chapters_are_split(self):
+        b = BlockAdapter.validate_python({"type": "toc_match", "matches": [
+            {"book_list_id": 1, "chapters": ["1장 > 코랩 ; 부록 A 코랩"], "why": "x"}]})
+        self.assertEqual(b.matches[0].chapters, ["1장 > 코랩", "부록 A 코랩"])
+
+
+class FormatTest(unittest.TestCase):
+    def test_clarify_switch(self):
+        a = QueryAnalysis(intent="specific_search", missing_info=["관심 분야"], confidence=0.4)
+        self.assertEqual(pick_format(a), "clarify")
+        a.is_followup = True
+        self.assertEqual(pick_format(a), "book_cards")
+
+    def test_book_detail_never_clarifies(self):
+        a = QueryAnalysis(intent="book_detail", missing_info=["x"], confidence=0.1)
+        self.assertEqual(pick_format(a), "book_detail")
+
+    def test_server_formats(self):
+        self.assertEqual(pick_format(QueryAnalysis(intent="keyword_search")), "book_table")
+        self.assertEqual(pick_format(QueryAnalysis(intent="out_of_scope")), "notice")
+
+
+class TocTest(unittest.TestCase):
+    TOC = (
+        "Chapter 01 나의 첫 머신러닝\n"
+        "01-1 인공지능과 머신러닝, 딥러닝\n"
+        "01-2 코랩과 주피터 노트북 12\n"
+        "__ 구글 코랩\n"
+        "Chapter 02 데이터 다루기\n"
+        "02-1 Trust와 데이터\n"
+    )
+
+    def test_split_depth_and_page_numbers(self):
+        parts = split_toc(self.TOC)
+        self.assertIn((1, "Chapter 01 나의 첫 머신러닝"), parts)
+        self.assertIn((2, "01-2 코랩과 주피터 노트북"), parts)
+        self.assertIn((2, "구글 코랩"), parts)
+
+    def test_match_paths(self):
+        self.assertEqual(match_toc(self.TOC, ["코랩"])[0], "Chapter 01 나의 첫 머신러닝 > 01-2 코랩과 주피터 노트북")
+
+    def test_ascii_terms_match_whole_words(self):
+        self.assertEqual(match_toc(self.TOC, ["Rust"]), [])
+
+
+class EditionTest(unittest.TestCase):
+    def test_keeps_only_latest_year_of_series(self):
+        books = [
+            {"book_list_id": 47, "title": "2024 시나공 정보처리기사 필기 기본서", "publication_year": 2024},
+            {"book_list_id": 50, "title": "2025 시나공 정보처리기사 필기 기본서", "publication_year": 2025},
+            {"book_list_id": 194, "title": "2026 시나공 정보처리기사 필기 기본서", "publication_year": 2026},
+            {"book_list_id": 195, "title": "2026 시나공 정보처리기사 필기 기본서", "publication_year": 2026},
+            {"book_list_id": 180, "title": "2025 시나공 정보처리기사 실기 기본서", "publication_year": 2025},
+            {"book_list_id": 168, "title": "2024 이지패스 ADsP 데이터분석 준전문가", "publication_year": 2024},
+            {"book_list_id": 206, "title": "이지패스 2026 ADsP 데이터분석 준전문가", "publication_year": 2026},
+            {"book_list_id": 19, "title": "AWS 공인 솔루션스 아키텍트 스터디 가이드 - 어소시에이트 2/e", "publication_year": None},
+            {"book_list_id": 18, "title": "AWS 공인 솔루션스 아키텍트 스터디 가이드 - 어소시에이트 4/e", "publication_year": None},
+            {"book_list_id": 1, "title": "혼자 공부하는 자바", "publication_year": 2024},
+        ]
+        kept, dropped = latest_editions(books)
+        self.assertEqual([b["book_list_id"] for b in kept], [194, 195, 180, 206, 18, 1])
+        self.assertEqual(dropped, 4)
+
+    def test_series_key_ignores_year_position(self):
+        self.assertEqual(series_key("2024 이지패스 ADsP"), series_key("이지패스 2026 ADsP"))
+
+
+if __name__ == "__main__":
+    unittest.main()

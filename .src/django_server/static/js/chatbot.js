@@ -4,7 +4,7 @@
      · 로그인: 계정 기준, 마지막 대화 후 6개월 보존
      · 비로그인: 익명 쿠키 기준, 마지막 대화 후 24시간 보존
    - 소유자당 세션 최대 N개 (서버가 409 session_limit 반환)
-   - 응답은 LLM 연동 전까지 서버의 고정 문구
+   - 응답은 FastAPI가 만든 블록 봉투 → chatbot_blocks.js(ReadmeBlocks)가 카드·표·로드맵으로 렌더링
    ============================================================ */
 (function () {
   "use strict";
@@ -29,7 +29,7 @@
   let limit = parseInt(layout.dataset.limit, 10) || 5;
   let sessions = [];        // [{id, title, last_active_at}] — 최신순
   let activeId = null;
-  let messages = [];        // 활성 세션의 [{role, content}]
+  let messages = [];        // 활성 세션의 [{role, content, envelope?}]
   let pending = false;
 
   // 이전 버전(localStorage 저장)의 잔여 데이터 정리 — 서버로 이관하지 않음
@@ -80,6 +80,10 @@
   }
 
   // ── 렌더링 ────────────────────────────────────────────────
+  const TITLE_MAX = 50;
+  const PENCIL_SVG =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
   const TRASH_SVG =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
     '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>' +
@@ -98,9 +102,25 @@
       titleBtn.title = s.title || "";
       titleBtn.addEventListener("click", () => selectSession(s.id));
 
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "cb-session-action cb-session-rename";
+      editBtn.setAttribute("aria-label", "채팅 이름 변경");
+      editBtn.title = "이름 변경";
+      editBtn.innerHTML = PENCIL_SVG;
+      editBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        startRename(li, s);
+      });
+      titleBtn.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        startRename(li, s);
+      });
+
       const delBtn = document.createElement("button");
       delBtn.type = "button";
-      delBtn.className = "cb-session-delete";
+      delBtn.className = "cb-session-action cb-session-delete";
+      delBtn.title = "삭제";
       delBtn.setAttribute("aria-label", "채팅 삭제");
       delBtn.innerHTML = TRASH_SVG;
       delBtn.addEventListener("click", (e) => {
@@ -108,7 +128,7 @@
         deleteSession(s.id);
       });
 
-      li.append(titleBtn, delBtn);
+      li.append(titleBtn, editBtn, delBtn);
       listEl.appendChild(li);
     });
     emptyEl.hidden = sessions.length > 0;
@@ -126,10 +146,24 @@
     return bubble;
   }
 
+  /** assistant 응답: 블록 봉투가 있으면 블록으로, 없으면(옛 메시지) 평문 말풍선으로 */
+  function fillAssistant(bubble, message) {
+    if (message.envelope && window.ReadmeBlocks) {
+      bubble.textContent = "";
+      bubble.classList.add("cb-answer");
+      window.ReadmeBlocks.render(message.envelope, bubble, { onSend: submitText });
+    } else {
+      bubble.textContent = message.content || "";
+    }
+  }
+
   function renderMessages() {
     messagesEl.querySelectorAll(".cb-msg").forEach((el) => el.remove());
     welcomeEl.hidden = messages.length > 0;
-    messages.forEach((m) => appendMessage(m.role, m.content));
+    messages.forEach((m) => {
+      const bubble = appendMessage(m.role, m.content);
+      if (m.role === "assistant") fillAssistant(bubble, m);
+    });
     scrollToBottom();
   }
 
@@ -205,6 +239,52 @@
     hideNotice();
   }
 
+  // ── 이름 변경 (인라인 편집) ──────────────────────────────
+  function startRename(li, session) {
+    if (li.classList.contains("editing")) return;
+    li.classList.add("editing");
+    const original = session.title || "";
+    const field = document.createElement("input");
+    field.type = "text";
+    field.className = "cb-session-input";
+    field.value = original;
+    field.maxLength = TITLE_MAX;
+    field.setAttribute("aria-label", "채팅 이름");
+    li.querySelector(".cb-session-title").replaceWith(field);
+    field.focus();
+    field.select();
+
+    let finished = false;
+    async function finish(save) {
+      if (finished) return;
+      finished = true;
+      const title = field.value.replace(/\s+/g, " ").trim();
+      if (!save || !title || title === original) {
+        renderSessions();
+        return;
+      }
+      field.disabled = true;
+      const res = await api(session.id + "/", { method: "PATCH", body: JSON.stringify({ title: title }) });
+      if (res.ok && res.data) {
+        session.title = res.data.title;
+        hideNotice();
+      } else if (res.status === 404) {
+        sessions = sessions.filter((x) => x.id !== session.id);
+        showNotice("채팅을 찾을 수 없어요. 보존 기간이 지나 삭제되었을 수 있어요.");
+      } else {
+        showNotice((res.data && res.data.message) || "이름을 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.");
+      }
+      renderSessions();
+    }
+    field.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Enter") { e.preventDefault(); finish(true); }
+      else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+    });
+    field.addEventListener("blur", () => finish(true));
+    field.addEventListener("click", (e) => e.stopPropagation());
+  }
+
   function upsertSession(s) {
     sessions = [s].concat(sessions.filter((x) => x.id !== s.id));
   }
@@ -244,7 +324,7 @@
     pending = false;
 
     if (res.ok && res.data) {
-      bubble.textContent = res.data.reply.content;
+      fillAssistant(bubble, res.data.reply);
       activeId = res.data.session.id;
       messages.push({ role: "user", content: text }, res.data.reply);
       upsertSession(res.data.session);
@@ -273,7 +353,20 @@
       }
     }
     updateSendState();
-    scrollToBottom();
+    if (res.ok) scrollToMessage(bubble.parentElement);
+    else scrollToBottom();
+  }
+
+  // 긴 응답(로드맵·표)은 맨 아래가 아니라 답변 시작 부분이 보이도록
+  function scrollToMessage(node) {
+    const top = node.offsetTop - messagesEl.offsetTop - 12;
+    messagesEl.scrollTop = Math.max(0, Math.min(top, messagesEl.scrollHeight));
+  }
+
+  // 후속 질문 칩·되묻기 선택지 클릭 → 그대로 전송
+  function submitText(text) {
+    if (pending || !text) return;
+    sendMessage(text);
   }
 
   function updateSendState() {

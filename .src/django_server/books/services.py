@@ -12,11 +12,12 @@ import time
 import urllib.parse
 from urllib.parse import urlparse
 
-import httpx
 import requests
 from bs4 import BeautifulSoup
 from django.conf import settings
 from django.core.files.base import ContentFile
+
+from config import model_server
 
 from .models import BookList, Category
 
@@ -461,11 +462,7 @@ def _normalize_title(title: str) -> str:
 def classify_difficulty(title: str, description: str, reviews: list[str]) -> str | None:
     """FastAPI /embed/classify 호출 → 난이도 문자열 반환."""
     try:
-        resp = httpx.post(
-            f"{settings.MODEL_SERVER_URL}/embed/classify",
-            json={"title": title, "description": description, "reviews": reviews},
-            timeout=30,
-        )
+        resp = model_server.post("/embed/classify", {"title": title, "description": description, "reviews": reviews}, timeout=30)
         resp.raise_for_status()
         return resp.json().get("difficulty")
     except Exception as exc:
@@ -476,11 +473,7 @@ def classify_difficulty(title: str, description: str, reviews: list[str]) -> str
 def classify_category(title: str, description: str) -> list[str]:
     """FastAPI /embed/classify-category 호출 → 카테고리 이름 목록 반환."""
     try:
-        resp = httpx.post(
-            f"{settings.MODEL_SERVER_URL}/embed/classify-category",
-            json={"title": title, "description": description},
-            timeout=30,
-        )
+        resp = model_server.post("/embed/classify-category", {"title": title, "description": description}, timeout=30)
         resp.raise_for_status()
         return resp.json().get("categories", [])
     except Exception as exc:
@@ -546,11 +539,7 @@ def auto_classify_book(
 def generate_embedding(book_list_id: int, title: str, description: str) -> bool:
     """FastAPI /embed/book 호출 → book_embeddings 적재."""
     try:
-        resp = httpx.post(
-            f"{settings.MODEL_SERVER_URL}/embed/book",
-            json={"book_list_id": book_list_id, "title": title, "description": description},
-            timeout=30,
-        )
+        resp = model_server.post("/embed/book", {"book_list_id": book_list_id, "title": title, "description": description}, timeout=30)
         resp.raise_for_status()
         return True
     except Exception as exc:
@@ -698,3 +687,65 @@ def refresh_embedding(book_list) -> bool:
         return False
     logger.info("임베딩 재생성 시작 (book_list_id=%s)", book_list.pk)
     return generate_embedding(book_list.pk, book_list.title, book_list.description)
+
+
+# ── 챗봇 응답 블록용 도서 정보 ────────────────────────────────
+
+def _code_label(codes: list[str]) -> str:
+    """["D-021", "D-022", "D-023"] → "D-021~D-023" (연속이 아니면 "D-021 외 2권")."""
+    if not codes:
+        return ""
+    if len(codes) == 1:
+        return codes[0]
+    nums = []
+    for c in codes:
+        m = re.match(r"^([A-Z]+)-(\d+)$", c)
+        nums.append((m.group(1), int(m.group(2))) if m else None)
+    if all(nums) and len({p for p, _ in nums}) == 1 and nums[-1][1] - nums[0][1] == len(nums) - 1:
+        return f"{codes[0]}~{codes[-1]}"
+    return f"{codes[0]} 외 {len(codes) - 1}권"
+
+
+def book_cards_payload(book_list_ids) -> dict[int, dict]:
+    """book_list_id → 챗봇 카드 표시용 도서 정보 (활성 소장본이 있는 책만).
+
+    LLM은 book_list_id만 고르고, 제목·도서 코드·썸네일·권수 등 표시 값은 모두 여기서 채웁니다
+    (workspace/1207_chatbot.md §3-2 원칙 2: 없는 책·코드 오타가 구조적으로 막힘).
+    """
+    from django.urls import reverse
+
+    from .models import Book
+
+    ids = {int(i) for i in book_list_ids if isinstance(i, int)}
+    if not ids:
+        return {}
+    lists = (
+        BookList.objects.filter(pk__in=ids)
+        .select_related("author", "publisher")
+        .prefetch_related("categories")
+    )
+    copies: dict[int, list[Book]] = {}
+    for b in Book.objects.filter(book_list_id__in=ids, is_active=True).order_by("book_code").only("pk", "book_code", "book_list_id"):
+        copies.setdefault(b.book_list_id, []).append(b)
+
+    out = {}
+    for bl in lists:
+        books = copies.get(bl.pk)
+        if not books:
+            continue
+        codes = [b.book_code for b in books]
+        out[bl.pk] = {
+            "title": bl.full_title,
+            "author": bl.get_author_display(),
+            "publisher": bl.publisher.name,
+            "difficulty": bl.difficulty or "",
+            "categories": [c.name for c in bl.categories.all()],
+            "publication_year": bl.publication_year,
+            "thumbnail": bl.get_thumbnail_url() or "",
+            "codes": codes,
+            "code_label": _code_label(codes),
+            "copies": len(books),
+            "detail_url": reverse("books:detail", args=[books[0].pk]),
+            "book_id": books[0].pk,
+        }
+    return out
