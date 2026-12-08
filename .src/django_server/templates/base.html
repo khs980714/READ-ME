@@ -22,7 +22,7 @@
   <!-- ── Nav Bar ─────────────────────────────────────────── -->
   <nav class="navbar">
     <div class="navbar-inner">
-      <!-- chat-page에서만 표시되는 로고 -->
+      <!-- 기본 숨김 (style.css .navbar-logo) -->
       <a href="{% url 'books:list' %}" class="navbar-logo">READ<span>:</span>ME</a>
 
       <ul class="nav-links">
@@ -65,21 +65,6 @@
       </div>
     </div>
   </nav>
-  <script>
-    /* 좁은 화면에서 로그인 영역이 메뉴 아래 줄로 내려가면 두 줄 모두 가운데 정렬 */
-    (function () {
-      const inner = document.querySelector(".navbar-inner");
-      const links = inner && inner.querySelector(".nav-links");
-      const right = inner && inner.querySelector(".nav-right");
-      if (!links || !right) return;
-      function sync() {
-        inner.classList.remove("is-wrapped");
-        inner.classList.toggle("is-wrapped", right.offsetTop > links.offsetTop);
-      }
-      new ResizeObserver(sync).observe(inner);
-      sync();
-    })();
-  </script>
   {% endblock %}
 
   <!-- ── Main ────────────────────────────────────────────── -->
@@ -96,7 +81,10 @@
 
   <!-- ── 유휴 타임아웃 (관리자 로그인 시 → 관리자 로그인만 해제) ── -->
   {% if is_admin %}
-  <div id="idleModal" class="idle-modal-overlay">
+  <div id="idleModal" class="idle-modal-overlay"
+       data-timeout-ms="{{ idle_timeout_ms|default:1800000 }}"
+       data-logout-url="{% url 'accounts:admin_logout' %}"
+       data-csrf="{{ csrf_token }}">
     <div class="idle-modal-card">
       <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-width="2"
            class="idle-modal-icon">
@@ -109,71 +97,12 @@
         <span id="idleCountdown">2</span>분 후 관리자 로그인이 해제됩니다. (Discord 로그인은 유지)<br>
         계속 사용하려면 아래 버튼을 눌러주세요.
       </p>
-      <button onclick="resetIdle()" class="idle-modal-btn">
+      <button type="button" id="idleContinue" class="idle-modal-btn">
         계속 사용하기
       </button>
     </div>
   </div>
 
-  <script>
-    (function () {
-      const IDLE_TIMEOUT_MS = {{ idle_timeout_ms|default:1800000 }};
-      const WARNING_BEFORE_MS = 120000;  // 2분 전 경고
-      const LOGOUT_URL = "{% url 'accounts:admin_logout' %}";
-      const CSRF = "{{ csrf_token }}";
-
-      let idleTimer = null;
-      let warnTimer = null;
-      let countdownInterval = null;
-      const modal = document.getElementById("idleModal");
-      const countdownEl = document.getElementById("idleCountdown");
-
-      function doLogout() {
-        const form = document.createElement("form");
-        form.method = "POST";
-        form.action = LOGOUT_URL;
-        const csrf = document.createElement("input");
-        csrf.type = "hidden";
-        csrf.name = "csrfmiddlewaretoken";
-        csrf.value = CSRF;
-        form.appendChild(csrf);
-        document.body.appendChild(form);
-        form.submit();
-      }
-
-      function showWarning() {
-        modal.classList.add("show");
-        let secs = Math.round(WARNING_BEFORE_MS / 1000);
-        countdownEl.textContent = Math.ceil(secs / 60);
-        countdownInterval = setInterval(() => {
-          secs -= 1;
-          countdownEl.textContent = Math.ceil(secs / 60) || "< 1";
-          if (secs <= 0) clearInterval(countdownInterval);
-        }, 1000);
-      }
-
-      function hideWarning() {
-        modal.classList.remove("show");
-        if (countdownInterval) { clearInterval(countdownInterval); countdownInterval = null; }
-      }
-
-      window.resetIdle = function () {
-        hideWarning();
-        clearTimeout(idleTimer);
-        clearTimeout(warnTimer);
-        warnTimer  = setTimeout(showWarning, IDLE_TIMEOUT_MS - WARNING_BEFORE_MS);
-        idleTimer  = setTimeout(doLogout,    IDLE_TIMEOUT_MS);
-      };
-
-      ["mousemove", "mousedown", "keypress", "touchstart", "scroll", "click"].forEach(evt => {
-        document.addEventListener(evt, () => {
-          if (!modal.classList.contains("show")) resetIdle();
-        }, { passive: true });
-      });
-
-      resetIdle();
-    })();
-  </script>
   {% endif %}
 
   {% block scroll_top %}
@@ -183,19 +112,9 @@
       <polyline points="18 15 12 9 6 15"/>
     </svg>
   </button>
-  <script>
-    (function () {
-      const btn = document.getElementById("scrollTopBtn");
-      window.addEventListener("scroll", function () {
-        btn.classList.toggle("scroll-top-btn--visible", window.scrollY > 300);
-      }, { passive: true });
-      btn.addEventListener("click", function () {
-        window.scrollTo({ top: 0, behavior: "smooth" });
-      });
-    })();
-  </script>
   {% endblock %}
 
+  <script src="{% static 'js/base.js' %}"></script>
   {% block extra_js %}{% endblock %}
 </body>
 </html>

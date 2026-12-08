@@ -18,6 +18,8 @@
   --text-muted:     #999999;
   --blue:           #00a0e9;
   --red:            #e53e3e;
+  --discord:        #5865f2;
+  --discord-dark:   #4752c4;
   --radius:         10px;
   --shadow-sm:      0 2px 8px rgba(0,0,0,.07);
   --shadow-md:      0 4px 16px rgba(0,0,0,.12);
@@ -103,7 +105,7 @@ button { cursor: pointer; font-family: inherit; }
 .nav-links a:hover { color: #fff; }
 .nav-links a.active { color: #fff; border-bottom-color: var(--primary); }
 
-/* navbar 로고 — 기본 숨김, chat-page에서만 표시 */
+/* navbar 로고 — 기본 숨김 */
 .navbar-logo {
   display: none;
   font-size: 1.45rem;
@@ -115,27 +117,9 @@ button { cursor: pointer; font-family: inherit; }
 }
 .navbar-logo span { color: var(--primary); }
 
-/* chat-page 전용 오버라이드 */
-.chat-page .topbar { display: none; }
-.chat-page .navbar { top: 0; }
-.chat-page .navbar-logo { display: flex; align-items: center; }
-.chat-page .nav-links { display: none; }
-.chat-page .admin-badge { display: none; }
-.chat-page .navbar-admin-btn { display: none; }
-.chat-page .navbar-logout-form { display: none; }
 
 .nav-right { display: flex; align-items: center; gap: 8px; }
 
-.admin-badge {
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 1px;
-  color: var(--primary);
-  background: var(--primary-light);
-  padding: 2px 8px;
-  border-radius: 20px;
-}
 
 .btn-nav {
   font-size: 0.82rem;
@@ -163,7 +147,6 @@ button { cursor: pointer; font-family: inherit; }
 /* ── Page Header ─────────────────────────────────────────── */
 .page-header { margin-bottom: 28px; }
 .page-title { font-size: 1.5rem; font-weight: 700; color: var(--text); }
-.page-desc  { margin-top: 6px; font-size: 0.9rem; color: var(--text-sub); }
 
 /* ── Buttons ─────────────────────────────────────────────── */
 .btn-primary {
@@ -552,7 +535,6 @@ button { cursor: pointer; font-family: inherit; }
 .meta-row dt { width: 64px; color: var(--text-muted); font-weight: 600; flex-shrink: 0; }
 .meta-row dd { color: var(--text); }
 
-.detail-actions { display: flex; gap: 10px; }
 
 .detail-desc {
   background: var(--surface);
@@ -583,7 +565,6 @@ button { cursor: pointer; font-family: inherit; }
   padding: 20px;
   font-size: 0.82rem;
 }
-.chat-page .footer { display: none; }
 
 /* ── Scroll-to-top button ────────────────────────────────── */
 .scroll-top-btn {
@@ -633,9 +614,9 @@ button { cursor: pointer; font-family: inherit; }
 }
 .idle-modal-icon { margin: 0 auto 16px; }
 .idle-modal-title { font-size: 1.05rem; font-weight: 700; margin-bottom: 8px; }
-.idle-modal-desc { font-size: 0.88rem; color: #555; margin-bottom: 20px; }
+.idle-modal-desc { font-size: 0.88rem; color: var(--text-sub); margin-bottom: 20px; }
 .idle-modal-btn {
-  background: #504197;
+  background: var(--primary);
   color: #fff;
   border: none;
   border-radius: 8px;
@@ -655,7 +636,6 @@ button { cursor: pointer; font-family: inherit; }
     gap: 4px;
   }
   .nav-links a { padding: 0 10px; font-size: 1.07rem; }
-  .admin-badge { display: none; }
   .topbar { padding: 0 12px; }
   .main-content { padding: 20px 16px 48px; }
   .detail-wrap { flex-direction: column; padding: 20px; }
@@ -697,10 +677,10 @@ button { cursor: pointer; font-family: inherit; }
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: #5865f2;
-  border-color: #5865f2;
+  background: var(--discord);
+  border-color: var(--discord);
 }
-.btn-discord:hover { background: #4752c4; border-color: #4752c4; }
+.btn-discord:hover { background: var(--discord-dark); border-color: var(--discord-dark); }
 .btn-discord-icon { width: 16px; height: 16px; flex-shrink: 0; }
 
 .nav-profile { display: inline-flex; align-items: center; gap: 6px; color: #fff; font-size: 0.82rem; }
