@@ -1,4 +1,4 @@
-"""질문 분석기 — intent·키워드·수준·목표 등을 JSON으로 추출 (workspace/1207_chatbot.md §5-1).
+"""질문 분석기 — intent·키워드·수준·목표 등을 JSON으로 추출 (docs/chatbot-design.md §5-1).
 
 LLM 실패 시에도 대화가 끊기지 않도록 정규식 기반 최소 분석으로 대체합니다.
 """
@@ -9,13 +9,22 @@ import re
 from langchain_core.messages import HumanMessage
 from openai import RateLimitError
 
-from chains.llm_json import invoke_json, load_prompt_file, prompt_version
+from chains.llm_json import invoke_json, load_prompt_file, prompt_version, render_prompt
 from chains.search import BOOK_CODE_RE
+from constants import CATEGORIES, INTENTS, LEVELS
 from schemas.analysis import QueryAnalysis
 
 logger = logging.getLogger(__name__)
 
-_PROMPT = load_prompt_file("analyzer.md")
+
+# 상수 자리표시자는 서버 시작 시 1회 채우고, {{history}}·{{question}}은 요청마다 채움
+_PROMPT = render_prompt(load_prompt_file("analyzer.md"), {
+    "intent_count": str(len(INTENTS)),
+    "intents": " | ".join(INTENTS),
+    "category_count": str(len(CATEGORIES)),
+    "categories": ", ".join(CATEGORIES),
+    "levels": " | ".join(LEVELS),
+})
 ANALYZER_PROMPT_VERSION = prompt_version(_PROMPT)
 
 _LIST_RE = re.compile(r"(?:도서|책)\s*(?:조회|목록)|조회|(?:도서|책)\s*(?:이\s*)?있(?:어|나요|나|습니까|는지)|보여")
@@ -44,7 +53,7 @@ def fallback_analysis(question: str) -> QueryAnalysis:
 
 
 async def analyze_question(question: str, history: list[dict]) -> QueryAnalysis:
-    prompt = _PROMPT.replace("{{history}}", _format_history(history)).replace("{{question}}", question)
+    prompt = render_prompt(_PROMPT, {"history": _format_history(history), "question": question})
     try:
         data = await invoke_json("analyzer", [HumanMessage(content=prompt)])
         return QueryAnalysis.model_validate(data)

@@ -1,4 +1,4 @@
-"""작성기 — 후보 도서 + 분석 결과 + 양식 명세 → 응답 블록 JSON (workspace/1207_chatbot.md §4-3).
+"""작성기 — 후보 도서 + 분석 결과 + 양식 명세 → 응답 블록 JSON (docs/chatbot-design.md §4-3).
 
 흐름: 프롬프트 조립 → LLM(JSON 모드) → 블록 단위 검증 → 후보 외 id 제거 → 블록 순서 정리
      → 핵심 블록이 없으면 오류를 붙여 1회 재시도 → 그래도 실패하면 기본 카드 양식으로 대체.
@@ -199,7 +199,7 @@ def sanitize(raw: dict, fmt: str, allowed: set[int]) -> tuple[list[dict], dict]:
 
 
 def fallback_cards(intent: str, candidates: list[dict], note: str | None = None) -> dict:
-    items = [{"book_list_id": c["book_list_id"], "reason": "", "highlight": None} for c in candidates[:3]]
+    items = [{"book_list_id": c["book_list_id"], "reason": ""} for c in candidates[:3]]
     blocks: list[dict] = [{"type": "text", "content": "질문과 관련도가 높은 라운지 도서를 골랐습니다."}]
     if items:
         blocks.append({"type": "book_cards", "title": None, "items": items})

@@ -1,6 +1,6 @@
 """챗봇 API — Django(chat/services.py)만 호출합니다 (main.py의 내부 토큰 검사 대상).
 
-POST /chat/respond : 질문 → 응답 블록 봉투(일괄 응답, workspace/1207_chatbot.md §4-4 B안)
+POST /chat/respond : 질문 → 응답 블록 봉투(일괄 응답, docs/chatbot-design.md §4-4 B안)
 """
 
 import logging

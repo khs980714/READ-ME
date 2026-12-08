@@ -1,4 +1,4 @@
-"""intent → format → (프롬프트 파일, 블록 순서, 후보 수) — workspace/1207_chatbot.md §4-2."""
+"""intent → format → (프롬프트 파일, 블록 순서, 후보 수) — docs/chatbot-design.md §4-2."""
 
 from dataclasses import dataclass
 

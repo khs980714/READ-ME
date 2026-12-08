@@ -2,13 +2,15 @@
 질문 분류기 정확도 테스트
 
 사용법:
-    docker exec read-me-fastapi_server-1 python tests/run_classifier_test.py
+    docker exec -w /app read-me-fastapi_server-1 python tests/run_classifier_test.py             # 전체 (LLM 300회 이상 호출)
+    docker exec -w /app read-me-fastapi_server-1 python tests/run_classifier_test.py --tag star  # 대표 질문만
 
 결과 파일:
     tests/classifier_results.md
     tests/classifier_results.csv
 """
 
+import argparse
 import asyncio
 import csv
 import json
@@ -19,7 +21,8 @@ from pathlib import Path
 # 프로젝트 루트를 모듈 경로에 추가
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from chains.query_analyzer import analyze_question
+from chains.query_analyzer import analyze_question  # noqa: E402
+from constants import INTENTS  # noqa: E402
 
 
 async def classify_question(question: str) -> str:
@@ -30,14 +33,7 @@ TEST_CASES_PATH = Path(__file__).parent / "classifier_test_cases.json"
 RESULTS_MD_PATH = Path(__file__).parent / "classifier_results.md"
 RESULTS_CSV_PATH = Path(__file__).parent / "classifier_results.csv"
 
-VALID_TYPES = [
-    "keyword_search",
-    "specific_search",
-    "goal_oriented",
-    "career_certification",
-    "level_based",
-    "out_of_scope",
-]
+VALID_TYPES = list(INTENTS)
 
 TYPE_LABEL = {
     "keyword_search":       "도서 조회",
@@ -45,6 +41,9 @@ TYPE_LABEL = {
     "goal_oriented":        "진로·목적 기반",
     "career_certification": "자격증·취업",
     "level_based":          "수준 기반",
+    "book_detail":          "특정 도서 설명",
+    "toc_lookup":           "목차·세부 주제",
+    "compare":              "도서 비교",
     "out_of_scope":         "범위 외",
 }
 
@@ -142,11 +141,17 @@ def save_csv(results: list[dict], run_at: str):
 
 
 async def main():
+    parser = argparse.ArgumentParser(description="질문 분석기 intent 정확도 테스트")
+    parser.add_argument("--tag", help="이 tag가 붙은 케이스만 실행 (예: star)")
+    args = parser.parse_args()
+
     print("=" * 60)
     print("  READ:ME 질문 분류기 정확도 테스트")
     print("=" * 60)
 
     test_cases = json.loads(TEST_CASES_PATH.read_text(encoding="utf-8"))
+    if args.tag:
+        test_cases = [tc for tc in test_cases if tc.get("tag") == args.tag]
     print(f"총 {len(test_cases)}개 테스트 케이스 로드\n")
 
     run_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -156,7 +161,7 @@ async def main():
     total = len(results)
     total_correct = sum(1 for r in results if r["passed"])
     print(f"\n{'=' * 60}")
-    print(f"  전체 정확도: {total_correct}/{total} ({total_correct/total*100:.1f}%)")
+    print(f"  전체 정확도: {total_correct}/{total} ({total_correct/total*100:.1f}%)" if total else "  실행한 케이스 없음")
     print("  유형별 정확도:")
     for t in VALID_TYPES:
         s = summary[t]

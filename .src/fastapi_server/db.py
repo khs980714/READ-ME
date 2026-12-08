@@ -5,9 +5,11 @@ PostgreSQL 연결 (psycopg2 + pgvector)
 - ThreadedConnectionPool 도입: 요청마다 새 커넥션 생성·폐기 비용 제거
 - asyncio.to_thread 래퍼: 동기 psycopg2 호출이 이벤트 루프를 블로킹하지 않도록 분리
 - vector_search / vector_search_by_difficulty 통합: 공개 async API를 vector_search(difficulty=None) 하나로 병합
+- @_in_thread 데코레이터: 동기 함수 + async 래퍼 쌍(7개)을 함수 하나로 통합
 """
 
 import asyncio
+import functools
 import re
 from contextlib import contextmanager
 
@@ -16,6 +18,7 @@ import psycopg2.pool
 from pgvector.psycopg2 import register_vector
 
 from config import settings
+from constants import LEVELS
 
 # ── 커넥션 풀 ───────────────────────────────────────────────────
 # minconn=3: 항상 대기 중인 커넥션 유지 (첫 요청 지연 최소화)
@@ -26,7 +29,8 @@ from config import settings
 _pool: psycopg2.pool.ThreadedConnectionPool | None = None
 
 
-def _get_pool() -> psycopg2.pool.ThreadedConnectionPool:
+def get_pool() -> psycopg2.pool.ThreadedConnectionPool:
+    """커넥션 풀 (처음 호출 시 생성). main.py lifespan에서 미리 만들어 첫 요청 지연을 없앱니다."""
     global _pool
     if _pool is None:
         _pool = psycopg2.pool.ThreadedConnectionPool(
@@ -48,7 +52,7 @@ def close_pool() -> None:
 @contextmanager
 def get_conn():
     """풀에서 커넥션을 대여하고 반납하는 컨텍스트 매니저."""
-    pool = _get_pool()
+    pool = get_pool()
     conn = pool.getconn()
     register_vector(conn)
     try:
@@ -61,7 +65,17 @@ def get_conn():
         pool.putconn(conn)
 
 
-# ── 동기 쿼리 함수 ─────────────────────────────────────────────
+# ── 공개 쿼리 함수 ─────────────────────────────────────────────
+# 함수 본문은 동기 psycopg2 코드이고, @_in_thread가 asyncio.to_thread로 감싸
+# **호출하는 쪽에서는 모두 await 하는 async 함수**가 됩니다 (이벤트 루프 블로킹 방지).
+
+
+def _in_thread(sync_fn):
+    @functools.wraps(sync_fn)
+    async def wrapper(*args, **kwargs):
+        return await asyncio.to_thread(sync_fn, *args, **kwargs)
+    return wrapper
+
 
 _VECTOR_SEARCH_SQL = """
     SELECT
@@ -143,7 +157,8 @@ def _make_sort_key(is_certification: bool = False):
     return _key
 
 
-def _vector_search_sync(
+@_in_thread
+def vector_search(
     query_embedding: list[float],
     threshold: float,
     limit: int,
@@ -151,7 +166,7 @@ def _vector_search_sync(
     is_certification: bool = False,
     category: str | None = None,
 ) -> list[dict]:
-    """코사인 유사도 기반 도서 벡터 검색 (동기). difficulty/category 지정 시 필터 적용."""
+    """코사인 유사도 기반 도서 벡터 검색. difficulty/category 지정 시 필터 적용."""
     difficulty_filter = "AND bl.difficulty = %s" if difficulty else ""
     category_filter = _CATEGORY_FILTER_SQL if category else ""
     sql = _VECTOR_SEARCH_SQL.format(
@@ -176,8 +191,9 @@ def _vector_search_sync(
     return sorted(books, key=_make_sort_key(is_certification), reverse=True)
 
 
-def _upsert_embedding_sync(book_list_id: int, embedding: list[float]) -> None:
-    """book_embeddings upsert (동기)."""
+@_in_thread
+def upsert_embedding(book_list_id: int, embedding: list[float]) -> None:
+    """book_embeddings upsert."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -191,27 +207,6 @@ def _upsert_embedding_sync(book_list_id: int, embedding: list[float]) -> None:
             )
 
 
-# ── async 공개 API ─────────────────────────────────────────────
-# asyncio.to_thread: 동기 DB 호출을 스레드 풀에서 실행 → 이벤트 루프 블로킹 방지
-
-async def vector_search(
-    query_embedding: list[float],
-    threshold: float,
-    limit: int,
-    difficulty: str | None = None,
-    is_certification: bool = False,
-    category: str | None = None,
-) -> list[dict]:
-    """코사인 유사도 기반 도서 벡터 검색 (async). difficulty/category 지정 시 필터 적용."""
-    return await asyncio.to_thread(
-        _vector_search_sync, query_embedding, threshold, limit, difficulty, is_certification, category
-    )
-
-
-async def upsert_embedding(book_list_id: int, embedding: list[float]) -> None:
-    """book_embeddings upsert (async)."""
-    await asyncio.to_thread(_upsert_embedding_sync, book_list_id, embedding)
-
 
 # ── 키워드 검색 / 직접 조회 / 후보 컨텍스트 ─────────────────────────
 
@@ -222,6 +217,9 @@ def escape_like(value: str) -> str:
     """ILIKE 패턴의 와일드카드(%, _)와 이스케이프 문자를 리터럴로 취급하도록 이스케이프."""
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
+
+# 난이도 순서 정렬용 CASE 절 — 코드 상수에서 만들므로 SQL 주입 위험 없음
+_LEVEL_CASE = " ".join(f"WHEN '{lv}' THEN {i}" for i, lv in enumerate(LEVELS))
 
 _KEYWORD_SEARCH_SQL = f"""
     SELECT bl.id
@@ -236,12 +234,14 @@ _KEYWORD_SEARCH_SQL = f"""
             )
       )
     ORDER BY
-      CASE bl.difficulty WHEN '입문' THEN 0 WHEN '초급' THEN 1 WHEN '중급' THEN 2 WHEN '고급' THEN 3 ELSE 4 END,
+      CASE bl.difficulty {_LEVEL_CASE} ELSE {len(LEVELS)} END,
       bl.publication_year DESC NULLS LAST, bl.title
 """
 
 
-def _keyword_search_sync(keyword: str) -> list[int]:
+@_in_thread
+def keyword_search(keyword: str) -> list[int]:
+    """제목·부제·카테고리명 ILIKE 검색 → book_list_id 목록 (난이도·최신순)."""
     pattern = f"%{escape_like(keyword)}%"
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -249,12 +249,9 @@ def _keyword_search_sync(keyword: str) -> list[int]:
             return [r[0] for r in cur.fetchall()]
 
 
-async def keyword_search(keyword: str) -> list[int]:
-    """제목·부제·카테고리명 ILIKE 검색 → book_list_id 목록 (난이도·최신순)."""
-    return await asyncio.to_thread(_keyword_search_sync, keyword)
-
-
-def _find_by_codes_sync(codes: list[str]) -> list[int]:
+@_in_thread
+def find_by_codes(codes: list[str]) -> list[int]:
+    """도서 코드(D-001 등) → book_list_id. 같은 책의 다른 코드는 하나로 합침."""
     if not codes:
         return []
     with get_conn() as conn:
@@ -274,13 +271,12 @@ def _find_by_codes_sync(codes: list[str]) -> list[int]:
     return out
 
 
-async def find_by_codes(codes: list[str]) -> list[int]:
-    """도서 코드(D-001 등) → book_list_id. 같은 책의 다른 코드는 하나로 합침."""
-    return await asyncio.to_thread(_find_by_codes_sync, codes)
+@_in_thread
+def find_by_title(token_groups: list[list[str]], limit: int = 5) -> list[int]:
+    """단어(동의어 묶음)가 모두 들어간 제목 → book_list_id 목록 (공백·대소문자 무시, 짧은 제목 우선).
 
-
-def _find_by_title_sync(token_groups: list[list[str]], limit: int) -> list[int]:
-    """token_groups의 각 그룹(동의어 묶음) 중 하나 이상이 모두 제목에 들어 있는 도서."""
+    token_groups의 각 그룹(동의어 묶음) 중 하나 이상이 모두 제목에 들어 있는 도서.
+    """
     groups = [[ "".join(t.lower().split()) for t in g if len("".join(t.split())) >= 2] for g in token_groups]
     groups = [g for g in groups if g]
     if not groups:
@@ -305,12 +301,9 @@ def _find_by_title_sync(token_groups: list[list[str]], limit: int) -> list[int]:
             return [r[0] for r in cur.fetchall()]
 
 
-async def find_by_title(token_groups: list[list[str]], limit: int = 5) -> list[int]:
-    """단어(동의어 묶음)가 모두 들어간 제목 → book_list_id 목록 (공백·대소문자 무시, 짧은 제목 우선)."""
-    return await asyncio.to_thread(_find_by_title_sync, token_groups, limit)
-
-
-def _toc_candidates_sync(terms: list[str], limit: int) -> list[tuple[int, str]]:
+@_in_thread
+def toc_candidates(terms: list[str], limit: int = 40) -> list[tuple[int, str]]:
+    """목차에 terms 중 하나라도 포함된 도서 (book_list_id, toc)."""
     if not terms:
         return []
     patterns = [f"%{escape_like(t)}%" for t in terms]
@@ -328,11 +321,6 @@ def _toc_candidates_sync(terms: list[str], limit: int) -> list[tuple[int, str]]:
             return cur.fetchall()
 
 
-async def toc_candidates(terms: list[str], limit: int = 40) -> list[tuple[int, str]]:
-    """목차에 terms 중 하나라도 포함된 도서 (book_list_id, toc)."""
-    return await asyncio.to_thread(_toc_candidates_sync, terms, limit)
-
-
 _CONTEXT_SQL = """
     SELECT
         bl.id, bl.title, bl.subtitle, bl.edition, bl.difficulty, bl.publication_year,
@@ -346,7 +334,9 @@ _CONTEXT_SQL = """
 """
 
 
-def _fetch_book_context_sync(ids: list[int], desc_len: int, with_toc: bool) -> dict[int, dict]:
+@_in_thread
+def fetch_book_context(ids: list[int], desc_len: int = 300, with_toc: bool = False) -> dict[int, dict]:
+    """LLM 후보 컨텍스트용 도서 정보 (소개 앞부분·카테고리·비치 권수, 선택적으로 목차)."""
     if not ids:
         return {}
     with get_conn() as conn:
@@ -364,8 +354,3 @@ def _fetch_book_context_sync(ids: list[int], desc_len: int, with_toc: bool) -> d
             "categories": list(r[8] or []), "copies": int(r[9]),
         }
     return out
-
-
-async def fetch_book_context(ids: list[int], desc_len: int = 300, with_toc: bool = False) -> dict[int, dict]:
-    """LLM 후보 컨텍스트용 도서 정보 (소개 앞부분·카테고리·비치 권수, 선택적으로 목차)."""
-    return await asyncio.to_thread(_fetch_book_context_sync, ids, desc_len, with_toc)

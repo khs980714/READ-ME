@@ -1,26 +1,14 @@
-"""질문 분석기 출력 스키마 (workspace/1207_chatbot.md §5-1)."""
+"""질문 분석기 출력 스키마 (docs/chatbot-design.md §5-1)."""
 
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-INTENTS = (
-    "keyword_search", "specific_search", "level_based", "goal_oriented",
-    "career_certification", "book_detail", "toc_lookup", "compare", "out_of_scope",
-)
-Intent = Literal[
-    "keyword_search", "specific_search", "level_based", "goal_oriented",
-    "career_certification", "book_detail", "toc_lookup", "compare", "out_of_scope",
-]
-Level = Literal["입문", "초급", "중급", "고급"]
-LEVELS: tuple[str, ...] = ("입문", "초급", "중급", "고급")
+from constants import CATEGORIES, INTENTS, LEVELS
 
-# 라운지 도서 카테고리 13개 (DB categories 테이블 기준)
-CATEGORIES: tuple[str, ...] = (
-    "보안", "취업", "자격증", "데이터베이스", "소프트웨어 공학", "프로그래밍 언어",
-    "인공지능·데이터", "자료구조·알고리즘", "모바일 개발", "컴퓨터 과학", "웹 개발",
-    "DevOps·클라우드", "IT 교양",
-)
+# Literal[tuple]은 Literal[*항목]과 같습니다 — 값 목록은 constants.py 한 곳에서만 관리
+Intent = Literal[INTENTS]
+Level = Literal[LEVELS]
 
 
 def _str_list(v, limit: int, max_len: int = 40) -> list[str]:

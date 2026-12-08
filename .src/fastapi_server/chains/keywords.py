@@ -2,7 +2,10 @@
 
 분석기는 "장고"→"Django"처럼 영문으로 정규화하지만, 도서 제목·목차에는
 "점프 투 장고", "코랩과 주피터 노트북"처럼 한글 표기가 많습니다.
+질문 정규화(normalize_question)도 여기에 둡니다.
 """
+
+import re
 
 _GROUPS: list[tuple[str, ...]] = [
     ("Django", "장고"), ("Python", "파이썬"), ("Java", "자바"), ("JavaScript", "자바스크립트"),
@@ -63,3 +66,18 @@ def title_token_groups(title: str) -> list[list[str]]:
             continue
         groups.append(expand_terms([tok], max_terms=4))
     return groups[:5]
+
+
+_ASCII_ALPHA_RE = re.compile(r'[a-zA-Z]+')
+
+
+def normalize_question(text: str) -> str:
+    """영문자를 모두 대문자로 변환합니다.
+
+    임베딩·LLM 입력 전에 적용하여 'aws'/'AWS'/'Aws' 간 유사도 편차를 제거합니다.
+    한글·숫자·특수문자는 그대로 유지됩니다.
+
+    예) "aws 도서 조회해줘"  → "AWS 도서 조회해줘"
+        "파이썬 django 책"  → "파이썬 DJANGO 책"
+    """
+    return _ASCII_ALPHA_RE.sub(lambda m: m.group().upper(), text)

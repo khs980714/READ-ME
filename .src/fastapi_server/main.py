@@ -55,13 +55,46 @@ def _verify_embedding_dim() -> None:
         logger.warning("임베딩 차원 검증 중 오류 (무시됨): %s", exc)
 
 
+def _verify_categories() -> None:
+    """DB categories 테이블과 constants.CATEGORIES가 같은지 확인합니다 (다르면 경고만).
+
+    카테고리는 Django(DB)와 FastAPI(분석기 프롬프트·자동 분류)가 따로 들고 있으므로,
+    한쪽만 바뀌면 자동 분류 결과가 DB에 저장되지 않는 문제가 조용히 생깁니다.
+    """
+    from constants import CATEGORIES
+    from db import get_conn
+
+    logger = logging.getLogger(__name__)
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT name FROM categories;")
+                db_names = {row[0] for row in cur.fetchall()}
+    except Exception as exc:
+        logger.warning("카테고리 검증 중 오류 (무시됨): %s", exc)
+        return
+    if not db_names:
+        logger.info("categories 테이블이 비어 있어 카테고리 검증을 건너뜁니다.")
+        return
+    code_names = set(CATEGORIES)
+    if db_names != code_names:
+        logger.warning(
+            "카테고리 불일치 — DB에만 있음: %s / constants.py에만 있음: %s",
+            sorted(db_names - code_names), sorted(code_names - db_names),
+        )
+    else:
+        logger.info("카테고리 검증 완료: %d개", len(db_names))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 서버 시작 시 커넥션 풀 초기화 (첫 요청 지연 제거)
-    from db import _get_pool
-    _get_pool()
+    from db import get_pool
+    get_pool()
     # 임베딩 차원이 DB와 config 간 일치하는지 검증
     _verify_embedding_dim()
+    # 카테고리 목록이 DB와 constants.py 간 일치하는지 확인 (경고만)
+    _verify_categories()
     yield
     # 서버 종료 시 커넥션 풀 해제
     from db import close_pool

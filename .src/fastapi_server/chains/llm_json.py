@@ -17,6 +17,17 @@ def load_prompt_file(rel: str) -> str:
     return (PROMPTS_DIR / rel).read_text(encoding="utf-8")
 
 
+_PLACEHOLDER_RE = re.compile(r"\{\{(\w+)\}\}")
+
+
+def render_prompt(template: str, values: dict[str, str]) -> str:
+    """{{이름}} 자리표시자를 values로 채움. 없는 이름은 그대로 둠 (다음 단계에서 채울 수 있도록).
+
+    한 번의 치환으로 끝나므로, 넣은 값(사용자 질문 등) 안의 {{...}}는 다시 치환되지 않습니다.
+    """
+    return _PLACEHOLDER_RE.sub(lambda m: values.get(m.group(1), m.group(0)), template)
+
+
 def prompt_version(text: str) -> str:
     m = _VERSION_RE.search(text)
     return m.group(1) if m else ""

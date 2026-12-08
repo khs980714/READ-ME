@@ -1,4 +1,4 @@
-"""intent/format별 후보 도서 검색 — workspace/1207_chatbot.md §1 ②.
+"""intent/format별 후보 도서 검색 — docs/chatbot-design.md §1 ②.
 
 결과는 항상 book_list_id 기준으로 중복 제거되며, LLM에 넘길 컨텍스트(소개 앞부분·카테고리·
 비치 권수·목차 일치 줄)를 함께 담습니다.
@@ -7,20 +7,20 @@
 import re
 from dataclasses import dataclass, field
 
-from chains.editions import latest_editions, year_of
+from chains.editions import latest_editions, strip_edition, year_of
 from chains.keywords import expand_terms, title_token_groups
 from chains.retriever import (
-    _THRESHOLD_MAP,
-    _is_certification_query,
+    THRESHOLD_MAP,
     extract_certification_name,
     extract_exam_type,
     extract_search_keyword,
     filter_by_certification,
     filter_by_exam_type,
+    is_certification_query,
 )
 from chains.toc import match_toc, toc_outline
-from chains.utils import DIFFICULTY_ORDER
 from config import settings
+from constants import LEVELS
 from db import fetch_book_context, find_by_codes, find_by_title, keyword_search, toc_candidates, vector_search
 from formats.registry import FORMATS
 from llm import get_embeddings
@@ -110,19 +110,19 @@ async def _keyword_table(question: str, a: QueryAnalysis) -> SearchResult:
 
 
 async def _specific(question: str, a: QueryAnalysis, exclude: set[int], limit: int) -> SearchResult:
-    th = _THRESHOLD_MAP["specific_search"]
+    th = THRESHOLD_MAP["specific_search"]
     books = await _vector(_query_text(question, a), th, limit + len(exclude))
     return SearchResult(format="book_cards", candidates=await _with_context(_merge(books, exclude=exclude), limit))
 
 
 async def _level(question: str, a: QueryAnalysis, exclude: set[int], limit: int) -> SearchResult:
-    th = _THRESHOLD_MAP["level_based"]
+    th = THRESHOLD_MAP["level_based"]
     if a.level_range:
-        lo, hi = (DIFFICULTY_ORDER.index(x) for x in a.level_range)
-        levels = DIFFICULTY_ORDER[lo:hi + 1]
+        lo, hi = (LEVELS.index(x) for x in a.level_range)
+        levels = LEVELS[lo:hi + 1]
     elif a.level:
-        i = DIFFICULTY_ORDER.index(a.level)
-        levels = DIFFICULTY_ORDER[i:i + 2]
+        i = LEVELS.index(a.level)
+        levels = LEVELS[i:i + 2]
     else:
         levels = []
     emb = await get_embeddings(_query_text(question, a), input_type="query")
@@ -147,17 +147,17 @@ async def _level(question: str, a: QueryAnalysis, exclude: set[int], limit: int)
 
 
 async def _goal(question: str, a: QueryAnalysis, exclude: set[int], limit: int) -> SearchResult:
-    th = _THRESHOLD_MAP["goal_oriented"]
+    th = THRESHOLD_MAP["goal_oriented"]
     queries = [_query_text(question, a)] + [k for k in a.keywords[:3]]
     groups = [await _vector(q, th, limit) for q in queries]
     return SearchResult(format="roadmap", candidates=await _with_context(_merge(*groups, exclude=exclude), limit))
 
 
 async def _cert(question: str, a: QueryAnalysis, exclude: set[int], limit: int) -> SearchResult:
-    th = _THRESHOLD_MAP["career_certification"]
+    th = THRESHOLD_MAP["career_certification"]
     text = _query_text(question, a)
     emb = await get_embeddings(text, input_type="query")
-    category = "자격증" if _is_certification_query(text) else None
+    category = "자격증" if is_certification_query(text) else None
     books = await _vector("", th, limit, category=category, is_cert=True, embedding=emb)
     if category and not books:
         books = await _vector("", th, limit, is_cert=True, embedding=emb)
@@ -203,8 +203,6 @@ _FULL_TOC_RE = re.compile(
 )
 _TOC_WORDS_RE = re.compile(r"\s*(?:의\s*)?(?:전체\s*)?목차.*$")
 _EDITION_WORDS = ("개정", "최신", "증보", "2판", "3판", "4판", "5판")
-# 판 표시는 제목이 아니라 edition 칸에 있으므로 제목 검색어에서 뺌
-_EDITION_STRIP_RE = re.compile(r"\(?\s*(?:개정\s*\d*\s*판|개정|최신판|증보판|제?\d+\s*판|\d+\s*/\s*e)\s*\)?", re.IGNORECASE)
 
 
 def wants_full_toc(question: str) -> bool:
@@ -219,7 +217,7 @@ async def book_toc_target(question: str, a: QueryAnalysis) -> tuple[int | None, 
         if title_part:
             mentioned.append(title_part)
     mentioned = list(dict.fromkeys(
-        t for t in (" ".join(_EDITION_STRIP_RE.sub(" ", m).split()) for m in mentioned) if t
+        t for t in (strip_edition(m) for m in mentioned) if t
     ))
     resolved, ambiguous = await resolve_books(question, mentioned)
     if resolved:
@@ -280,7 +278,7 @@ async def _detail_candidates(book_list_id: int, limit: int) -> list[dict]:
     m = main[book_list_id]
     m["toc_outline"] = toc_outline(m.pop("toc"))
     m["score"] = 1.0
-    related = await _vector(f"{m['title']} {m['description'][:200]}", _THRESHOLD_MAP["specific_search"], limit)
+    related = await _vector(f"{m['title']} {m['description'][:200]}", THRESHOLD_MAP["specific_search"], limit)
     rel = await _with_context(_merge(related, exclude={book_list_id}), limit - 1)
     return [m, *rel]
 
@@ -333,10 +331,10 @@ async def _toc(question: str, a: QueryAnalysis, exclude: set[int], limit: int) -
 
 
 async def _clarify(question: str, a: QueryAnalysis, limit: int) -> SearchResult:
-    books = await _vector(_query_text(question, a), _THRESHOLD_MAP["goal_oriented"], 10)
+    books = await _vector(_query_text(question, a), THRESHOLD_MAP["goal_oriented"], 10)
     ctx = await _with_context(_merge(books), 10)
     # 맛보기 추천은 쉬운 책 위주
-    ctx.sort(key=lambda c: DIFFICULTY_ORDER.index(c["difficulty"]) if c["difficulty"] in DIFFICULTY_ORDER else 9)
+    ctx.sort(key=lambda c: LEVELS.index(c["difficulty"]) if c["difficulty"] in LEVELS else 9)
     return SearchResult(format="clarify", candidates=ctx[:limit])
 
 

@@ -119,9 +119,9 @@ class TocFullTest(unittest.TestCase):
         self.assertEqual(len(b.chapters), 2)
 
     def test_edition_words_stripped_from_title(self):
-        from chains.search import _EDITION_STRIP_RE
-        self.assertEqual(" ".join(_EDITION_STRIP_RE.sub(" ", "혼자 공부하는 파이썬 개정판").split()), "혼자 공부하는 파이썬")
-        self.assertEqual(" ".join(_EDITION_STRIP_RE.sub(" ", "이펙티브 자바 3/E").split()), "이펙티브 자바")
+        from chains.editions import strip_edition
+        self.assertEqual(strip_edition("혼자 공부하는 파이썬 개정판"), "혼자 공부하는 파이썬")
+        self.assertEqual(strip_edition("이펙티브 자바 3/E"), "이펙티브 자바")
 
     def test_topic_terms_drop_title_words(self):
         from chains.search import topic_terms
@@ -225,6 +225,66 @@ class EditionTest(unittest.TestCase):
 
     def test_series_key_ignores_year_position(self):
         self.assertEqual(series_key("2024 이지패스 ADsP"), series_key("이지패스 2026 ADsP"))
+
+
+class ConstantsTest(unittest.TestCase):
+    """난이도·카테고리·intent가 constants.py 한 곳에서만 정의되어 각 사용처에 반영되는지 확인."""
+
+    def test_analyzer_prompt_lists_every_constant(self):
+        from chains.query_analyzer import _PROMPT
+        from constants import CATEGORIES, INTENTS, LEVELS
+
+        self.assertNotRegex(_PROMPT.replace("{{history}}", "").replace("{{question}}", ""), r"\{\{\w+\}\}")
+        for value in (*CATEGORIES, *INTENTS, *LEVELS):
+            self.assertIn(value, _PROMPT)
+
+    def test_schema_literals_follow_constants(self):
+        from typing import get_args
+
+        from constants import INTENTS, LEVELS
+        from schemas.analysis import Intent, Level
+
+        self.assertEqual(get_args(Intent), INTENTS)
+        self.assertEqual(get_args(Level), LEVELS)
+
+    def test_classifier_prompts_use_constants(self):
+        from chains.classify import category_prompt, difficulty_prompt
+        from constants import CATEGORIES, LEVELS
+
+        d = difficulty_prompt("제목", "소개", [])
+        for level in LEVELS:
+            self.assertIn(level, d)
+        self.assertIn("도서 제목: 제목", d)
+        self.assertIn("리뷰 없음", d)
+        c = category_prompt("제목", "소개")
+        for name in CATEGORIES:
+            self.assertIn(f"- {name}", c)
+        self.assertNotIn("{{", d + c)
+
+
+class RenderPromptTest(unittest.TestCase):
+    def test_fills_known_and_keeps_unknown(self):
+        from chains.llm_json import render_prompt
+        self.assertEqual(render_prompt("{{a}}-{{b}}", {"a": "1"}), "1-{{b}}")
+
+    def test_inserted_values_are_not_rendered_again(self):
+        from chains.llm_json import render_prompt
+        # 사용자 질문에 자리표시자가 들어 있어도 다른 값으로 바뀌지 않아야 함 (프롬프트 주입 방지)
+        out = render_prompt("Q: {{question}} H: {{history}}", {"question": "{{history}}", "history": "비밀"})
+        self.assertEqual(out, "Q: {{history}} H: 비밀")
+
+
+class ClassifyParseTest(unittest.TestCase):
+    def test_difficulty_picks_first_level_or_default(self):
+        from chains.classify import DEFAULT_DIFFICULTY, parse_difficulty
+        self.assertEqual(parse_difficulty("난이도: 초급"), "초급")
+        self.assertEqual(parse_difficulty("모르겠습니다"), DEFAULT_DIFFICULTY)
+
+    def test_categories_keep_valid_only(self):
+        from chains.classify import DEFAULT_CATEGORY, parse_categories
+        self.assertEqual(parse_categories("웹 개발, 보안、없는 분류"), ["웹 개발", "보안"])
+        self.assertEqual(parse_categories("자격증, 취업"), ["자격증", "취업"])
+        self.assertEqual(parse_categories("엉뚱한 답"), [DEFAULT_CATEGORY])
 
 
 if __name__ == "__main__":

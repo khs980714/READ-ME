@@ -132,7 +132,7 @@ def extract_search_keyword(question: str) -> str:
     cleaned = _KEYWORD_CLEANUP.sub(' ', question).strip()
     return cleaned if cleaned else question.strip()
 
-_THRESHOLD_MAP: dict[str, float] = {
+THRESHOLD_MAP: dict[str, float] = {
     "specific_search": settings.RECOMMENDATION_THRESHOLD_SPECIFIC_SEARCH,
     "goal_oriented": settings.RECOMMENDATION_THRESHOLD_GOAL_ORIENTED,
     "career_certification": settings.RECOMMENDATION_THRESHOLD_CAREER_CERTIFICATION,
@@ -147,7 +147,7 @@ _CERTIFICATION_KEYWORDS = re.compile(
 )
 
 
-def _is_certification_query(question: str) -> bool:
+def is_certification_query(question: str) -> bool:
     """질문이 자격증 취득 관련인지 판별합니다 (취업·포트폴리오와 구분)."""
     return bool(
         _CERTIFICATION_KEYWORDS.search(question) or extract_certification_name(question)

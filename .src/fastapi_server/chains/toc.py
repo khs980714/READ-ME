@@ -1,4 +1,4 @@
-"""목차(toc) 분할·매칭 — workspace/1207_chatbot.md §6-6.
+"""목차(toc) 분할·매칭 — docs/chatbot-design.md §6-6.
 
 실제 데이터의 목차는 줄 단위이며 다음 패턴이 섞여 있습니다.
   - 장: "Chapter 01 …", "CHAPTER 1 …", "1장 …", "제1장 …", "PART 1 …", "1부: …", "01 …"

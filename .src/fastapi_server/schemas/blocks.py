@@ -1,4 +1,4 @@
-"""응답 블록 스키마 (workspace/1207_chatbot.md §3, §4-1).
+"""응답 블록 스키마 (docs/chatbot-design.md §3, §4-1).
 
 양식 = Pydantic 모델 = 프롬프트 파일(prompts/composer/formats/*.md) = 프런트 렌더러(chatbot.js)
 를 1:1로 맞춥니다.
@@ -13,6 +13,8 @@
 from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, BeforeValidator, Field, TypeAdapter, model_validator
+
+from constants import LEVELS
 
 SCHEMA_VERSION = "rf-1"
 
@@ -40,7 +42,6 @@ OptText = lambda n: Annotated[str | None, _clip(n)]  # noqa: E731
 class BookRef(BaseModel):
     book_list_id: int
     reason: Text(140) = ""
-    highlight: OptText(20) = None
 
 
 def _refs(n: int):
@@ -72,7 +73,7 @@ class BookTableBlock(BaseModel):
 
 
 class LadderStep(BaseModel):
-    level: Literal["입문", "초급", "중급", "고급"]
+    level: Literal[LEVELS]
     tip: Text(120) = ""
     items: _refs(3)
 

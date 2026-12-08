@@ -14,7 +14,14 @@ import re
 
 _YEAR_RE = re.compile(r"(?<!\d)(20[1-3]\d)(?!\d)")
 _EDITION_RE = re.compile(r"(\d+)\s*/\s*e\b|개정\s*(\d+)\s*판|제?\s*(\d+)\s*판", re.IGNORECASE)
+# 판 표시는 제목이 아니라 edition 칸에 있으므로 제목 검색어에서 뺌
+_EDITION_STRIP_RE = re.compile(r"\(?\s*(?:개정\s*\d*\s*판|개정|최신판|증보판|제?\d+\s*판|\d+\s*/\s*e)\s*\)?", re.IGNORECASE)
 _NOISE_RE = re.compile(r"최신판|개정판|개정|최신|\(\s*\)|[\s\-·:,()\[\]]+")
+
+
+def strip_edition(title: str) -> str:
+    """제목에서 판 표시("개정판", "3/E", "(2판)" 등)를 빼고 공백을 정리."""
+    return " ".join(_EDITION_STRIP_RE.sub(" ", title).split())
 
 
 def year_of(book: dict) -> int:

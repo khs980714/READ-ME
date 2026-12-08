@@ -11,7 +11,7 @@ from chains.query_analyzer import ANALYZER_PROMPT_VERSION, analyze_question
 from chains.search import SearchResult, book_toc, book_toc_target, gather_candidates, topic_terms, wants_full_toc
 from chains.toc import match_toc, toc_tree
 from chains import server_blocks
-from chains.utils import normalize_question
+from chains.keywords import normalize_question
 from formats.registry import FORMATS, pick_format
 
 RECOMMENDATION_LIMIT = 10
