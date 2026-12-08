@@ -13,7 +13,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
 
 from . import roles, services
-from .middleware import (
+from .tokens import (
     clear_admin_cookie,
     clear_jwt_cookies,
     create_access_token,
@@ -140,24 +140,12 @@ def account_manage(request):
         return _handle_manage_post(request)
 
     base = SocialAccount.objects.filter(provider=SocialAccount.Provider.DISCORD)
-    accounts = base.select_related("course")
 
     # ── 필터 (교육과정 / 기수 / 역할) ──
     f_course = request.GET.get("course", "")
     f_cohort = request.GET.get("cohort", "")
     f_role = request.GET.get("role", "")
-    if f_course == "none":
-        accounts = accounts.filter(course__isnull=True)
-    elif f_course.isdigit():
-        accounts = accounts.filter(course_id=int(f_course))
-    cohort_options = sorted(set(
-        accounts.exclude(cohort__isnull=True).values_list("cohort", flat=True)
-    ))
-    if f_cohort.isdigit():
-        accounts = accounts.filter(cohort=int(f_cohort))
-    if f_role in SocialAccount.Role.values:
-        accounts = accounts.filter(role=f_role)
-    accounts = accounts.order_by("course__name", "cohort", "-last_login_at")
+    accounts, cohort_options = services.filter_accounts(base.select_related("course"), f_course, f_cohort, f_role)
 
     # 매니저 전환 재확인 대상
     confirm_account = None

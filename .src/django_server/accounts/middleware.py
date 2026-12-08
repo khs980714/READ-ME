@@ -1,11 +1,7 @@
 """
 JWT 쿠키 기반 인증 + 역할(request.role) 미들웨어.
 
-쿠키 3개를 사용합니다.
-  readme_access  — Access token  (단명, 기본 60분) — Discord 사용자
-  readme_refresh — Refresh token (장명, 기본 7일)  — Discord 사용자
-  readme_admin   — 관리자 로그인 토큰 (Access token과 같은 수명, 슬라이딩)
-                   = 이 브라우저의 Discord 사용자 + 관리자(is_staff) 계정을 묶은 서명 토큰
+쿠키·토큰 발급과 검증은 accounts/tokens.py에 있습니다 (readme_access / readme_refresh / readme_admin).
 
 인증 순서:
   1. Access/Refresh token → Discord 사용자 (SocialAccount가 있는 사용자만 인정)
@@ -28,7 +24,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-import jwt
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
@@ -37,125 +32,26 @@ from django.urls import reverse
 
 from . import roles, services
 from .models import SocialAccount
+from .tokens import (
+    ACCESS_COOKIE,
+    ADMIN_COOKIE,
+    REFRESH_COOKIE,
+    create_access_token,
+    create_admin_token,
+    create_refresh_token,
+    decode_token,
+    is_clearing_cookie,
+    set_access_cookie,
+    set_admin_cookie,
+    set_refresh_cookie,
+)
 
 User = get_user_model()
-
-ACCESS_COOKIE  = "readme_access"
-REFRESH_COOKIE = "readme_refresh"
-ADMIN_COOKIE   = "readme_admin"
 
 # Access token 슬라이딩 갱신 임계값: 남은 수명이 전체 수명의 이 비율 미만이면 재발급
 _ACCESS_REFRESH_THRESHOLD_RATIO = 1 / 3
 # Refresh token 슬라이딩 갱신 임계값(초): 남은 수명이 이 값 미만이면 재발급 (1일)
 _REFRESH_REFRESH_THRESHOLD_SECONDS = 86400
-
-
-# ── 토큰 생성 ────────────────────────────────────────────────
-
-def _create_token(user, token_type: str, lifetime) -> str:
-    now = datetime.now(tz=timezone.utc)
-    payload = {
-        "type":    token_type,
-        "user_id": user.pk,
-        "iat": int(now.timestamp()),
-        "exp": int((now + lifetime).timestamp()),
-    }
-    if token_type == "access":
-        payload["username"] = user.username
-        payload["is_staff"] = user.is_staff
-    return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm="HS256")
-
-
-def create_access_token(user) -> str:
-    return _create_token(user, "access", settings.JWT_ACCESS_TOKEN_LIFETIME)
-
-
-def create_refresh_token(user) -> str:
-    return _create_token(user, "refresh", settings.JWT_REFRESH_TOKEN_LIFETIME)
-
-
-def create_admin_token(discord_user, admin_user) -> str:
-    """관리자 로그인 토큰: Discord 사용자와 관리자 계정을 묶어 서명."""
-    now = datetime.now(tz=timezone.utc)
-    payload = {
-        "type": "admin",
-        "user_id": discord_user.pk,
-        "admin_user_id": admin_user.pk,
-        "iat": int(now.timestamp()),
-        "exp": int((now + settings.JWT_ACCESS_TOKEN_LIFETIME).timestamp()),
-    }
-    return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm="HS256")
-
-
-# ── 토큰 디코드 ──────────────────────────────────────────────
-
-def _decode(token: str, expected_type: str) -> dict | None:
-    try:
-        payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=["HS256"])
-        if payload.get("type") != expected_type:
-            return None
-        return payload
-    except jwt.InvalidTokenError:
-        return None
-
-
-# ── 쿠키 세터 / 삭제 헬퍼 ────────────────────────────────────
-# set_access_cookie / set_refresh_cookie는 로그인 뷰(accounts/views.py)와
-# 이 미들웨어의 슬라이딩 갱신 양쪽에서 쓰이는 공개 API입니다.
-
-def _set_cookie(response, name: str, token: str, lifetime) -> None:
-    # max_age/expires 없이 발급 → 브라우저 세션 쿠키: 브라우저를 닫으면 삭제되어 로그아웃됩니다.
-    # 토큰 자체의 만료(lifetime)는 JWT exp로 그대로 검증합니다.
-    response.set_cookie(
-        name,
-        token,
-        httponly=True,
-        samesite="Lax",
-        secure=not settings.DEBUG,
-        path="/",
-    )
-
-
-def set_access_cookie(response, token: str) -> None:
-    _set_cookie(response, ACCESS_COOKIE, token, settings.JWT_ACCESS_TOKEN_LIFETIME)
-
-
-def set_refresh_cookie(response, token: str) -> None:
-    _set_cookie(response, REFRESH_COOKIE, token, settings.JWT_REFRESH_TOKEN_LIFETIME)
-
-
-def set_admin_cookie(response, token: str) -> None:
-    _set_cookie(response, ADMIN_COOKIE, token, settings.JWT_ACCESS_TOKEN_LIFETIME)
-
-
-def clear_admin_cookie(response) -> None:
-    _clear_cookies(response, (ADMIN_COOKIE,))
-
-
-def clear_jwt_cookies(response) -> None:
-    """전체 로그아웃: Discord 로그인 + 관리자 로그인 쿠키 모두 삭제."""
-    _clear_cookies(response, (ACCESS_COOKIE, REFRESH_COOKIE, ADMIN_COOKIE))
-
-
-def _clear_cookies(response, names) -> None:
-    """로그인 시와 동일한 속성으로 쿠키를 삭제해야 브라우저가 확실히 제거합니다."""
-    for name in names:
-        response.set_cookie(
-            name,
-            value="",
-            max_age=0,
-            expires="Thu, 01 Jan 1970 00:00:00 GMT",
-            path="/",
-            httponly=True,
-            samesite="Lax",
-            secure=not settings.DEBUG,
-        )
-
-
-def _is_clearing_cookies(response) -> bool:
-    """응답이 JWT 쿠키를 삭제하는 중인지 확인 (로그아웃 감지용)."""
-    cookie = response.cookies.get(ACCESS_COOKIE)
-    return cookie is not None and not cookie.value
 
 
 # ── 미들웨어 ─────────────────────────────────────────────────
@@ -182,7 +78,7 @@ def _resolve_admin_user(request, account: SocialAccount | None):
     token = request.COOKIES.get(ADMIN_COOKIE)
     if not token or account is None:
         return None, None
-    payload = _decode(token, "admin")
+    payload = decode_token(token, "admin")
     if not payload or payload.get("user_id") != account.user_id:
         return None, None
     # .env 변경이 즉시 반영되도록 매 요청 확인
@@ -211,7 +107,7 @@ class JWTAuthMiddleware:
 
         # 1단계: Access token 검증
         if access_token:
-            payload = _decode(access_token, "access")
+            payload = decode_token(access_token, "access")
             if payload:
                 account = _discord_account_for(payload["user_id"])
                 if account:
@@ -219,7 +115,7 @@ class JWTAuthMiddleware:
 
         # 2단계: Access token 실패 → Refresh token으로 재발급 시도
         if account is None and refresh_token:
-            payload = _decode(refresh_token, "refresh")
+            payload = decode_token(refresh_token, "refresh")
             if payload:
                 account = _discord_account_for(payload["user_id"])
                 if account:
@@ -252,7 +148,7 @@ class JWTAuthMiddleware:
         response = self.get_response(request)
 
         # 인증된 사용자가 없거나, 로그아웃 응답이면 토큰 갱신 생략
-        if jwt_user is None or _is_clearing_cookies(response):
+        if jwt_user is None or is_clearing_cookie(response, ACCESS_COOKIE):
             return response
 
         now = datetime.now(tz=timezone.utc)
@@ -267,14 +163,12 @@ class JWTAuthMiddleware:
 
         # Refresh token 슬라이딩 갱신: 남은 수명이 임계값 미만이면 재발급
         if refresh_token:
-            payload = refresh_payload if refresh_payload is not None else _decode(refresh_token, "refresh")
+            payload = refresh_payload if refresh_payload is not None else decode_token(refresh_token, "refresh")
             if payload and payload["exp"] - now.timestamp() < _REFRESH_REFRESH_THRESHOLD_SECONDS:
                 set_refresh_cookie(response, create_refresh_token(jwt_user))
 
         # 관리자 토큰 슬라이딩 갱신 (관리자 로그아웃 응답이면 생략)
-        admin_cookie = response.cookies.get(ADMIN_COOKIE)
-        admin_cleared = admin_cookie is not None and not admin_cookie.value
-        if admin_payload and not admin_cleared and (
+        if admin_payload and not is_clearing_cookie(response, ADMIN_COOKIE) and (
             _remaining_ratio(admin_payload, settings.JWT_ACCESS_TOKEN_LIFETIME, now) < _ACCESS_REFRESH_THRESHOLD_RATIO
         ):
             set_admin_cookie(response, create_admin_token(jwt_user, admin_user))

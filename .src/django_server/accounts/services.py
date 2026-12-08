@@ -201,6 +201,26 @@ def assign_course(account_ids, course: Course, cohort: int) -> tuple[int, int]:
     return updated, skipped
 
 
+def filter_accounts(accounts, course: str, cohort: str, role: str):
+    """계정 관리 목록 필터 (GET 값 그대로 받음). (필터된 쿼리셋, 기수 선택지) 반환.
+
+    course: 교육과정 pk 또는 "none"(미지정). 기수 선택지는 교육과정 필터만 적용한 결과에서 뽑습니다
+    (교육과정을 바꾸면 기수 목록도 그 과정의 기수로 바뀜).
+    """
+    if course == "none":
+        accounts = accounts.filter(course__isnull=True)
+    elif course.isdigit():
+        accounts = accounts.filter(course_id=int(course))
+    cohort_options = sorted(set(
+        accounts.exclude(cohort__isnull=True).values_list("cohort", flat=True)
+    ))
+    if cohort.isdigit():
+        accounts = accounts.filter(cohort=int(cohort))
+    if role in SocialAccount.Role.values:
+        accounts = accounts.filter(role=role)
+    return accounts.order_by("course__name", "cohort", "-last_login_at"), cohort_options
+
+
 def needs_manager_confirm(account: SocialAccount) -> bool:
     """매니저로 바꾸면 기존 교육과정·기수를 덮어쓰게 되는지 (재확인 필요 여부)."""
     return account.course_id is not None and not (account.course and account.course.is_system)
