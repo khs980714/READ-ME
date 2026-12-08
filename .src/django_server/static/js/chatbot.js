@@ -33,6 +33,7 @@
   let pending = false;
 
   // 이전 버전(localStorage 저장)의 잔여 데이터 정리 — 서버로 이관하지 않음
+  // 새 챗봇 배포(2026-12-07) 후 한 달이면 대부분 정리됨 → 2027-01 이후 이 줄과 LEGACY_STORAGE_KEYS 삭제 (backlog.md)
   try { LEGACY_STORAGE_KEYS.forEach((k) => localStorage.removeItem(k)); } catch (e) { /* noop */ }
 
   // ── API ───────────────────────────────────────────────────

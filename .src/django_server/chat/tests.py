@@ -24,7 +24,7 @@ def _envelope(*ids):
         "blocks": [
             {"type": "text", "content": "골랐습니다."},
             {"type": "book_cards", "title": None,
-             "items": [{"book_list_id": i, "reason": "이유", "highlight": None} for i in ids]},
+             "items": [{"book_list_id": i, "reason": "이유"} for i in ids]},
             {"type": "followups", "suggestions": ["다음"]},
         ],
     }
@@ -170,3 +170,34 @@ class ChatApiTest(TestCase):
         self.assertEqual(res.status_code, 404)
         self.assertEqual(ChatSession.objects.get(pk=self.sid).title, "장고 공부")
 
+
+    # ── 입력 검증 · 소유자 · 한도 (chatbot-test-questions.md §13 X5·X6·X8) ──
+    @mock.patch("config.model_server.httpx.post")
+    def test_message_length_and_empty_rejected_without_model_call(self, post):
+        from django.conf import settings
+        res = self._send("가" * (settings.CHAT_MESSAGE_MAX_LENGTH + 1))
+        self.assertEqual((res.status_code, res.json()["error"]), (400, "too_long"))
+        for blank in ("", "   \n "):
+            self.assertEqual(self._send(blank).status_code, 400)
+        post.assert_not_called()
+        self.assertFalse(ChatSession.objects.exists())
+
+    @mock.patch("config.model_server.httpx.post")
+    def test_other_owner_cannot_read_or_delete_session(self, post):
+        post.return_value = self._ok(self.bl1.pk)
+        self._send()
+        url = f"/chat/api/sessions/{self.sid}/"
+        self.client.cookies.clear()   # 다른 익명 소유자
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.client.delete(url)
+        self.assertTrue(ChatSession.objects.filter(pk=self.sid).exists())
+        self.assertEqual(self.client.get("/chat/api/sessions/").json()["sessions"], [])
+
+    @override_settings(CHAT_MAX_SESSIONS=1)
+    @mock.patch("config.model_server.httpx.post")
+    def test_session_limit_blocks_new_session_only(self, post):
+        post.return_value = self._ok(self.bl1.pk)
+        self._send()
+        res = self._send(sid=uuid.uuid4())
+        self.assertEqual((res.status_code, res.json()["error"]), (409, "session_limit"))
+        self.assertEqual(self._send("이어서 질문").status_code, 200)   # 기존 세션은 계속 사용

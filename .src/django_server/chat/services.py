@@ -1,7 +1,9 @@
 """AI 챗봇 채팅 저장 비즈니스 로직 (로그인·비로그인 공통).
 
+응답 블록 보강은 envelope.py, 사용량 제한은 limits.py.
+
 소유자(Owner)는 로그인 사용자 또는 비로그인 익명 키(쿠키 readme_anon) 중 하나입니다.
-보존 정책 — workspace/chat-server-storage-db-design.md 5-5절:
+보존 정책 — docs/accounts-chat.md §4:
   - 소유자당 세션 최대 settings.CHAT_MAX_SESSIONS 개 (초과 시 새 세션 생성 차단)
   - 마지막 대화 후 비로그인 CHAT_ANON_TTL, 로그인 CHAT_USER_TTL 지나면 삭제
 """
@@ -16,7 +18,6 @@ from datetime import datetime
 
 import httpx
 from django.conf import settings
-from django.core.cache import cache
 from django.db import connection, transaction
 from django.utils import timezone
 
@@ -24,6 +25,8 @@ from books.models import Book
 from books.services import book_cards_payload
 from config import model_server
 
+from .envelope import collect_book_ids, enrich_envelope  # noqa: F401  (기존 import 경로 유지)
+from .limits import RateLimited, check_rate_limit  # noqa: F401
 from .models import ChatMessage, ChatRecommendation, ChatSession
 
 logger = logging.getLogger(__name__)
@@ -39,15 +42,6 @@ class ModelServerError(Exception):
 
 class ModelServerBusy(ModelServerError):
     """모델 서버·LLM 공급자 레이트 리밋 (429)."""
-
-
-class RateLimited(Exception):
-    """사용자별 챗봇 사용량 한도 초과."""
-
-    def __init__(self, retry_after: int, daily: bool):
-        super().__init__()
-        self.retry_after = retry_after
-        self.daily = daily
 
 
 class SessionLimitExceeded(Exception):
@@ -268,92 +262,6 @@ def _save_recommendations(message: ChatMessage, recs: list[dict]) -> None:
             similarity_score=float(r.get("score") or 0.0), rank=int(r.get("rank") or len(rows) + 1),
         ))
     ChatRecommendation.objects.bulk_create(rows, ignore_conflicts=True)
-
-
-# ── 응답 블록 보강 ────────────────────────────────────────────
-
-def collect_book_ids(node) -> set[int]:
-    ids: set[int] = set()
-    if isinstance(node, dict):
-        if isinstance(node.get("book_list_id"), int):
-            ids.add(node["book_list_id"])
-        ids.update(i for i in node.get("book_list_ids") or [] if isinstance(i, int))
-        for v in node.values():
-            if isinstance(v, (dict, list)):
-                ids |= collect_book_ids(v)
-    elif isinstance(node, list):
-        for v in node:
-            ids |= collect_book_ids(v)
-    return ids
-
-
-def _attach(node, books: dict[int, dict]):
-    """book_list_id → book, book_list_ids → books 를 채움. 사라진 책(삭제·비활성)을 가리키는 항목은 뺌."""
-    if isinstance(node, list):
-        out = []
-        for v in node:
-            if isinstance(v, dict) and "book_list_id" in v and v["book_list_id"] not in books:
-                continue
-            out.append(_attach(v, books))
-        return out
-    if isinstance(node, dict):
-        node = {k: _attach(v, books) if isinstance(v, (dict, list)) else v for k, v in node.items()}
-        if "book_list_id" in node and node["book_list_id"] in books:
-            node["book"] = books[node["book_list_id"]]
-        if isinstance(node.get("book_list_ids"), list):
-            node["book_list_ids"] = [i for i in node["book_list_ids"] if i in books]
-            node["books"] = [books[i] for i in node["book_list_ids"]]
-        return node
-    return node
-
-
-def enrich_envelope(envelope: dict, books: dict[int, dict] | None = None) -> dict:
-    """저장된 봉투(book_list_id만 있음)에 현재 도서 정보를 채워 반환. 원본은 바꾸지 않음."""
-    blocks = envelope.get("blocks") if isinstance(envelope.get("blocks"), list) else []
-    if books is None:
-        books = book_cards_payload(collect_book_ids(blocks))
-    return {
-        "schema_version": envelope.get("schema_version", ""),
-        "intent": envelope.get("intent", ""),
-        "format": envelope.get("format", ""),
-        "blocks": _attach(blocks, books),
-    }
-
-
-# ── 사용량 제한 ───────────────────────────────────────────────
-
-def _hit(key: str, limit: int, window: int) -> int | None:
-    """고정 창 카운터. 한도를 넘으면 남은 초를 반환, 아니면 None."""
-    bucket = int(timezone.now().timestamp()) // window
-    full = f"chat:rl:{key}:{window}:{bucket}"
-    try:
-        if cache.add(full, 1, timeout=window + 5):
-            count = 1
-        else:
-            count = cache.incr(full)
-    except ValueError:  # 키가 만료 직후 사라진 경우
-        cache.set(full, 1, timeout=window + 5)
-        count = 1
-    if count is None:   # Redis 장애(IGNORE_EXCEPTIONS) → 제한하지 않음 (서비스 유지 우선)
-        return None
-    if count > limit:
-        return window - int(timezone.now().timestamp()) % window
-    return None
-
-
-def check_rate_limit(owner: Owner, client_ip: str = "") -> None:
-    per_min, per_day = settings.CHAT_RATE_PER_MINUTE, settings.CHAT_RATE_PER_DAY
-    checks = [(owner.hashed_key, per_min, 60, False), (owner.hashed_key, per_day, 86400, True)]
-    if client_ip:
-        # 익명 쿠키를 지워 가며 우회하는 경우 대비. 같은 공유기(학원 와이파이) 사용자가 많아 넉넉히
-        ip_key = "ip:" + hashlib.sha256(client_ip.encode()).hexdigest()[:24]
-        checks += [(ip_key, per_min * 3, 60, False), (ip_key, per_day * 3, 86400, True)]
-    for key, limit, window, daily in checks:
-        if limit <= 0:
-            continue
-        wait = _hit(key, limit, window)
-        if wait is not None:
-            raise RateLimited(retry_after=wait, daily=daily)
 
 
 # ── 이름 변경 ─────────────────────────────────────────────────

@@ -7,6 +7,7 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+
 from . import services as chat_services
 
 logger = logging.getLogger(__name__)
@@ -15,9 +16,11 @@ logger = logging.getLogger(__name__)
 def chatbot_page(request):
     """AI 챗봇 페이지. 채팅은 서버(DB)에 저장되며 아래 챗봇 API로 읽고 씁니다.
 
-    응답은 FastAPI 모델 서버가 만든 블록 봉투(workspace/1207_chatbot.md §3)를 chatbot.js가 렌더링합니다.
+    응답은 FastAPI 모델 서버가 만든 블록 봉투(docs/chatbot-design.md §3)를 chatbot.js가 렌더링합니다.
     """
-    return render(request, "chat/chatbot.html", {"chat_max_sessions": settings.CHAT_MAX_SESSIONS})
+    return render(request, "chat/chatbot.html", {
+        "chat_max_sessions": settings.CHAT_MAX_SESSIONS,
+    })
 
 
 # ── 챗봇 API (로그인·비로그인 공통) ─────────────────────────────

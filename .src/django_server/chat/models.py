@@ -10,7 +10,7 @@ from books.models import Book
 class ChatSession(models.Model):
     """채팅 세션. 소유자는 로그인 사용자(user) 또는 비로그인 익명 키(anon_key) 중 하나.
 
-    보존 정책 (workspace/chat-server-storage-db-design.md 5-5절):
+    보존 정책 (docs/accounts-chat.md §4):
       - 소유자당 최대 5개
       - 비로그인: 마지막 대화 후 24시간, 로그인: 마지막 대화 후 6개월 지나면 삭제
     둘 다 NULL인 행은 구 /chat/old 쿠키 세션이며 자동 삭제 대상에서 제외됩니다.
@@ -63,7 +63,7 @@ class ChatMessage(models.Model):
         ASSISTANT = "assistant", "AI"
 
     class QuestionType(models.TextChoices):
-        """FastAPI 질문 분석기(chains/query_analyzer.py)의 intent 값 (workspace/1207_chatbot.md §2)."""
+        """FastAPI 질문 분석기(chains/query_analyzer.py)의 intent 값 (docs/chatbot-design.md §2)."""
         KEYWORD_SEARCH        = "keyword_search",        "도서 목록 조회"
         SPECIFIC_SEARCH       = "specific_search",        "특정 기술·키워드 탐색"
         GOAL_ORIENTED         = "goal_oriented",           "진로·목적 큐레이션"

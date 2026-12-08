@@ -1,5 +1,5 @@
 /* ============================================================
-   READ:ME — AI 챗봇 응답 블록 렌더러 (workspace/1207_chatbot.md §7)
+   READ:ME — AI 챗봇 응답 블록 렌더러 (docs/chatbot-design.md §7)
    - 서버가 보낸 봉투 {schema_version, intent, format, blocks[]}의 블록 type별로 컴포넌트를 그림
    - 보안: LLM이 쓴 문자열(reason, content 등)은 항상 textContent로만 넣고 innerHTML을 쓰지 않음.
            URL은 서버가 채운 book 객체의 값만 쓰며, 상대 경로·http(s)만 허용
@@ -9,8 +9,6 @@
   "use strict";
 
   const SCHEMA = "rf-1";
-  const CARD_VISIBLE = 3;      // 추천 카드 최대 노출 수 (초과분은 "더보기" 모달)
-  const TABLE_VISIBLE = 10;
 
   // ── DOM 헬퍼 ──────────────────────────────────────────────
   function el(tag, cls, text) {
@@ -88,23 +86,6 @@
     return row;
   }
 
-  function bookCard(ref) {
-    const book = ref.book || {};
-    const card = el("article", "cb-book");
-    card.appendChild(thumb(book, "cb-thumb"));
-    const body = el("div", "cb-book-body");
-    const head = el("div", "cb-book-head");
-    head.appendChild(link(book.detail_url, "cb-book-title", book.title || "도서"));
-    if (ref.highlight) head.appendChild(el("span", "cb-pill", ref.highlight));
-    body.appendChild(head);
-    const meta = [book.author, book.publisher].filter(Boolean).join(" · ");
-    if (meta) body.appendChild(el("p", "cb-book-meta", meta));
-    body.appendChild(infoRow(book));
-    if (ref.reason) body.appendChild(el("p", "cb-book-reason", ref.reason));
-    card.appendChild(body);
-    return card;
-  }
-
   function miniCard(ref) {
     const book = ref.book || {};
     const row = el("div", "cb-book cb-book--mini");
@@ -118,30 +99,6 @@
   }
 
   function panel(cls) { return el("div", "cb-panel" + (cls ? " " + cls : "")); }
-
-  function openModal(title, items) {
-    const overlay = el("div", "cb-modal");
-    const dialog = el("div", "cb-modal-dialog");
-    dialog.setAttribute("role", "dialog");
-    dialog.setAttribute("aria-modal", "true");
-    const head = el("div", "cb-modal-head");
-    head.appendChild(el("h3", null, title));
-    const close = el("button", "cb-modal-close", "×");
-    close.type = "button";
-    close.setAttribute("aria-label", "닫기");
-    head.appendChild(close);
-    const list = el("div", "cb-modal-list cb-list");
-    items.forEach((ref) => list.appendChild(bookCard(ref)));
-    dialog.append(head, list);
-    overlay.appendChild(dialog);
-    function onKey(e) { if (e.key === "Escape") done(); }
-    function done() { overlay.remove(); document.removeEventListener("keydown", onKey); }
-    overlay.addEventListener("click", (e) => { if (e.target === overlay) done(); });
-    close.addEventListener("click", done);
-    document.addEventListener("keydown", onKey);
-    document.body.appendChild(overlay);
-    close.focus();
-  }
 
   // ── 블록 렌더러 ───────────────────────────────────────────
   function renderText(b) { return el("p", "cb-text", b.content || ""); }
@@ -171,96 +128,99 @@
     return box;
   }
 
-  function renderBookCards(b) {
-    const box = panel("cb-cards-block");
-    const items = b.items || [];
-    if (b.title) box.appendChild(el("p", "cb-panel-title", b.title));
-    const list = el("div", "cb-list");
-    items.slice(0, CARD_VISIBLE).forEach((ref) => list.appendChild(bookCard(ref)));
-    box.appendChild(list);
-    if (items.length > CARD_VISIBLE) {
-      const more = el("button", "cb-link-btn", "더보기 · 전체 " + items.length + "권");
-      more.type = "button";
-      more.addEventListener("click", () => openModal(b.title || "추천 도서", items));
-      box.appendChild(more);
+  // 가로 카드: 표지 → 제목 → 저자·출판사 → 난이도·코드 → 추천 이유 → 상세 보기 버튼
+  function slideCard(ref) {
+    const book = ref.book || {};
+    const card = el("article", "cb-slide");
+    const cover = el("div", "cb-slide-cover");
+    cover.appendChild(thumb(book, "cb-slide-thumb"));
+    card.appendChild(cover);
+    const body = el("div", "cb-slide-body");
+    body.appendChild(link(book.detail_url, "cb-slide-title", book.title || "도서"));
+    // 저자·출판사는 각각 한 줄, 넘치면 말줄임 (전체 문구는 title 툴팁)
+    [book.author, book.publisher].filter(Boolean).forEach((v) => {
+      const p = el("p", "cb-book-meta cb-slide-meta", v);
+      p.title = v;
+      body.appendChild(p);
+    });
+    body.appendChild(infoRow(book));
+    if (ref.reason) body.appendChild(el("p", "cb-slide-reason", ref.reason));
+    card.appendChild(body);
+    const url = safeUrl(book.detail_url);
+    if (url) card.appendChild(link(url, "cb-slide-action", "상세 보기"));
+    return card;
+  }
+
+  /** 가로 캐러셀: 터치는 기본 스크롤, 마우스는 드래그, 좌우 화살표는 한 화면씩 이동 */
+  function carousel(nodes) {
+    const wrap = el("div", "cb-carousel");
+    const track = el("div", "cb-carousel-track");
+    nodes.forEach((n) => track.appendChild(n));
+    const prev = el("button", "cb-carousel-nav cb-carousel-nav--prev");
+    const next = el("button", "cb-carousel-nav cb-carousel-nav--next");
+    [[prev, "이전 도서", -1], [next, "다음 도서", 1]].forEach(([btn, label, dir]) => {
+      btn.type = "button";
+      btn.setAttribute("aria-label", label);
+      btn.addEventListener("click", () => {
+        track.scrollBy({ left: dir * track.clientWidth * 0.85, behavior: "smooth" });
+      });
+    });
+    wrap.append(track, prev, next);
+
+    function update() {
+      const max = track.scrollWidth - track.clientWidth;
+      prev.hidden = track.scrollLeft <= 2;
+      next.hidden = track.scrollLeft >= max - 2;
     }
+    track.addEventListener("scroll", update, { passive: true });
+    if (window.ResizeObserver) new ResizeObserver(update).observe(track);
+    requestAnimationFrame(update);
+
+    // 마우스 드래그 (터치·펜은 브라우저 기본 스크롤에 맡김)
+    let startX = 0, startLeft = 0, dragging = false, moved = false;
+    track.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "mouse" || e.button !== 0) return;
+      dragging = true; moved = false;
+      startX = e.clientX; startLeft = track.scrollLeft;
+    });
+    track.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX;
+      if (!moved && Math.abs(dx) > 5) {
+        moved = true;
+        track.setPointerCapture(e.pointerId);
+        track.classList.add("is-dragging");
+      }
+      if (moved) track.scrollLeft = startLeft - dx;
+    });
+    function endDrag() {
+      if (!dragging) return;
+      dragging = false;
+      track.classList.remove("is-dragging");
+    }
+    track.addEventListener("pointerup", endDrag);
+    track.addEventListener("pointercancel", endDrag);
+    // 드래그 직후의 클릭(링크 이동)은 무시
+    track.addEventListener("click", (e) => {
+      if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; }
+    }, true);
+    track.addEventListener("dragstart", (e) => e.preventDefault());
+    return wrap;
+  }
+
+  function renderBookCards(b) {
+    const box = el("div", "cb-cards-block");
+    if (b.title) box.appendChild(el("p", "cb-panel-title", b.title));
+    box.appendChild(carousel((b.items || []).map(slideCard)));
     return box;
   }
 
-  const TABLE_COLUMNS = [
-    { label: "코드", get: (bk) => bk.code_label || "" },
-    { label: "도서명", get: (bk) => bk.title || "", link: true },
-    { label: "난이도", get: (bk) => bk.difficulty || "", order: ["입문", "초급", "중급", "고급"] },
-    { label: "카테고리", get: (bk) => (bk.categories || []).join(", ") },
-    { label: "권수", get: (bk) => bk.copies || 0, numeric: true },
-  ];
-
+  // keyword_search 결과: 서버가 고른 도서 전체를 카드 캐러셀로 (추천 이유 없음)
   function renderBookTable(b) {
-    const box = panel("cb-table-block");
+    const box = el("div", "cb-cards-block");
     const rows = (b.rows || []).filter((r) => r.book);
-    const wrap = el("div", "cb-table-wrap");
-    const table = el("table", "cb-table");
-    const thead = el("thead");
-    const hr = el("tr");
-    const tbody = el("tbody");
-    let sortCol = -1, asc = true, expanded = false;
-
-    function draw() {
-      tbody.textContent = "";
-      let list = rows.slice();
-      if (sortCol >= 0) {
-        const c = TABLE_COLUMNS[sortCol];
-        const key = (r) => {
-          const v = c.get(r.book);
-          return c.order ? (c.order.indexOf(v) + 1 || 99) : v;
-        };
-        list.sort((x, y) => {
-          const a = key(x), z = key(y);
-          const r = typeof a === "number" ? a - z : String(a).localeCompare(String(z), "ko");
-          return asc ? r : -r;
-        });
-      }
-      (expanded ? list : list.slice(0, TABLE_VISIBLE)).forEach((r) => {
-        const tr = el("tr");
-        TABLE_COLUMNS.forEach((c) => {
-          const td = el("td");
-          if (c.link) td.appendChild(link(r.book.detail_url, "cb-table-link", c.get(r.book)));
-          else td.textContent = c.get(r.book);
-          tr.appendChild(td);
-        });
-        tbody.appendChild(tr);
-      });
-    }
-
-    TABLE_COLUMNS.forEach((c, i) => {
-      const th = el("th");
-      const btn = el("button", "cb-th-btn", c.label);
-      btn.type = "button";
-      btn.addEventListener("click", () => {
-        asc = sortCol === i ? !asc : true;
-        sortCol = i;
-        hr.querySelectorAll("th").forEach((x) => x.removeAttribute("aria-sort"));
-        th.setAttribute("aria-sort", asc ? "ascending" : "descending");
-        draw();
-      });
-      th.appendChild(btn);
-      hr.appendChild(th);
-    });
-    thead.appendChild(hr);
-    table.append(thead, tbody);
-    wrap.appendChild(table);
-    box.appendChild(wrap);
-    draw();
-
-    const foot = el("div", "cb-table-foot");
-    if (rows.length > TABLE_VISIBLE) {
-      const more = el("button", "cb-link-btn", "모두 펼치기 · " + rows.length + "종");
-      more.type = "button";
-      more.addEventListener("click", () => { expanded = true; more.remove(); draw(); });
-      foot.appendChild(more);
-    }
-    if (b.more_url) foot.appendChild(link(b.more_url, "cb-link-btn", "도서 목록에서 보기 →"));
-    if (foot.childNodes.length) box.appendChild(foot);
+    box.appendChild(carousel(rows.map((r) => slideCard({ book: r.book }))));
+    if (b.more_url) box.appendChild(link(b.more_url, "cb-link-btn", "도서 목록에서 더 보기 →"));
     return box;
   }
 
@@ -277,9 +237,7 @@
       if (st.title) head.appendChild(el("span", "cb-step-title", st.title));
       body.appendChild(head);
       if (st.sub) body.appendChild(el("p", "cb-step-sub", st.sub));
-      const list = el("div", "cb-list cb-list--plain");
-      (st.items || []).forEach((ref) => list.appendChild(miniCard(ref)));
-      body.appendChild(list);
+      body.appendChild(carousel((st.items || []).map(slideCard)));
       li.appendChild(body);
       ol.appendChild(li);
     });

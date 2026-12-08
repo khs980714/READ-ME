@@ -1,0 +1,54 @@
+"""응답 블록 보강 — 저장된 봉투에는 book_list_id만 있고, 보여줄 때 현재 도서 정보를 채웁니다.
+
+삭제·비활성된 책을 가리키는 카드는 뺍니다. 도서 표시 값은 books.services.book_cards_payload.
+"""
+
+from books.services import book_cards_payload
+
+
+def collect_book_ids(node) -> set[int]:
+    ids: set[int] = set()
+    if isinstance(node, dict):
+        if isinstance(node.get("book_list_id"), int):
+            ids.add(node["book_list_id"])
+        ids.update(i for i in node.get("book_list_ids") or [] if isinstance(i, int))
+        for v in node.values():
+            if isinstance(v, (dict, list)):
+                ids |= collect_book_ids(v)
+    elif isinstance(node, list):
+        for v in node:
+            ids |= collect_book_ids(v)
+    return ids
+
+
+def attach_books(node, books: dict[int, dict]):
+    """book_list_id → book, book_list_ids → books 를 채움. 사라진 책(삭제·비활성)을 가리키는 항목은 뺌."""
+    if isinstance(node, list):
+        out = []
+        for v in node:
+            if isinstance(v, dict) and "book_list_id" in v and v["book_list_id"] not in books:
+                continue
+            out.append(attach_books(v, books))
+        return out
+    if isinstance(node, dict):
+        node = {k: attach_books(v, books) if isinstance(v, (dict, list)) else v for k, v in node.items()}
+        if "book_list_id" in node and node["book_list_id"] in books:
+            node["book"] = books[node["book_list_id"]]
+        if isinstance(node.get("book_list_ids"), list):
+            node["book_list_ids"] = [i for i in node["book_list_ids"] if i in books]
+            node["books"] = [books[i] for i in node["book_list_ids"]]
+        return node
+    return node
+
+
+def enrich_envelope(envelope: dict, books: dict[int, dict] | None = None) -> dict:
+    """저장된 봉투(book_list_id만 있음)에 현재 도서 정보를 채워 반환. 원본은 바꾸지 않음."""
+    blocks = envelope.get("blocks") if isinstance(envelope.get("blocks"), list) else []
+    if books is None:
+        books = book_cards_payload(collect_book_ids(blocks))
+    return {
+        "schema_version": envelope.get("schema_version", ""),
+        "intent": envelope.get("intent", ""),
+        "format": envelope.get("format", ""),
+        "blocks": attach_books(blocks, books),
+    }
