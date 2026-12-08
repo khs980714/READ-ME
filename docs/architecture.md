@@ -1,218 +1,135 @@
 # READ:ME 시스템 아키텍처
 
-> Mermaid 다이어그램은 GitHub · Notion · VSCode(Mermaid Preview 확장) 에서 렌더링됩니다.
+> 최종 업데이트: 2026-12-08
+> Mermaid 다이어그램은 GitHub · Notion · VSCode(Mermaid Preview 확장)에서 렌더링됩니다.
+> 관련 문서: [api.md](api.md) · [chain.md](chain.md) · [schema.md](schema.md) · [erd.md](erd.md) · [chatbot-design.md](chatbot-design.md) · [accounts-chat.md](accounts-chat.md)
 
 ---
 
-## 1. 전체 컨테이너 구조
+## 1. 컨테이너 (docker-compose.yml)
 
-| 컴포넌트 | 포트 | 주요 역할 |
+| 서비스 | 포트 (호스트) | 역할 |
 |---|---|---|
-| **Django** | 8000 | 웹 UI, 도서 관리, 챗봇 프록시, SSE 스트림, 데이터 파이프라인 UI |
-| **FastAPI** | 8001 | LLM 추론, 임베딩 생성, 질문 분류, LangChain 체인 라우팅, Rate Limiting |
-| **PostgreSQL 16** | 5432 | 도서 메타데이터, pgvector 임베딩(dim=1024), 챗봇 세션·메시지 |
+| **backend** (Django + gunicorn) | `8000` | 웹 UI, 챗봇 API, 도서 관리, 데이터 파이프라인 화면·작업, Discord 로그인. 시작 시 migrate·collectstatic |
+| **fastapi_server** | `127.0.0.1:8001` | 챗봇 응답 체인(분석기·검색·작성기), 임베딩, 난이도·카테고리 분류. Django만 호출 (`X-Internal-Token`) |
+| **db** (PostgreSQL 16 + pgvector) | `5432` | 도서·임베딩(2048차원, HNSW)·계정·채팅 |
+| **redis** | `6379` | Django 캐시, 챗봇 사용량 제한 카운터 |
+| **chat_purge** | — | 1시간마다 `purge_inactive_chats` (만료 채팅 삭제) |
+
+backend·fastapi_server·db·redis는 헬스체크가 있습니다 (`docker compose ps`).
 
 ```mermaid
 graph LR
     Browser["브라우저"]
-
     subgraph docker["Docker Compose"]
-        Django["Django :8000"]
-        FastAPI["FastAPI :8001"]
-        DB["PostgreSQL 16 :5432 + pgvector"]
+        Django["backend (Django) :8000"]
+        FastAPI["fastapi_server :8001"]
+        DB["PostgreSQL 16 + pgvector"]
+        Redis["Redis"]
+        Purge["chat_purge"]
     end
-
-    NVIDIA["NVIDIA NIM API"]
+    NVIDIA["NVIDIA NIM (LLM·임베딩)"]
     Kyobo["교보문고 (스크래핑)"]
+    Discord["Discord OAuth2"]
     LangSmith["LangSmith"]
 
     Browser -- "HTTP / SSE" --> Django
     Django -- "내부 HTTP" --> FastAPI
-    Django -- psycopg2 --> DB
-    FastAPI -- psycopg2 --> DB
+    Django --> DB
+    Django --> Redis
+    FastAPI --> DB
+    Purge --> DB
     FastAPI -- HTTPS --> NVIDIA
     Django -- HTTPS --> Kyobo
+    Django -- HTTPS --> Discord
     FastAPI -.-> LangSmith
 ```
 
 ---
 
-## 2. Django 앱 구조
+## 2. Django 앱 (.src/django_server/)
 
-```mermaid
-graph TD
-    subgraph books["books 앱"]
-        BookList["BookList (마스터)"]
-        Book["Book (코드 레지스트리)"]
-        Category["Category"]
-        Kyobo["KyoboCandidate"]
-        Embedding["BookEmbedding"]
-    end
+| 앱 | 주요 파일 | 내용 |
+|---|---|---|
+| `accounts` | `middleware.py` · `tokens.py` · `roles.py` · `services.py` | JWT 쿠키 인증(`readme_access`/`readme_refresh`/`readme_admin`, 브라우저 세션 쿠키), Discord 로그인, 역할(수강생·매니저·관리자), 교육과정·기수, 계정 관리 |
+| `books` | `views.py` · `stats.py` · `services/` | 도서 목록·상세, 도서 관리, 통계. 비즈니스 로직은 `services/` 패키지 (`kyobo`·`enrich`·`forms`·`cards`·`codes`·`titles`·`thumbnails`) |
+| `chat` | `views.py` · `services.py` · `envelope.py` · `limits.py` | 챗봇 API, 채팅 저장·보존, 응답 블록에 도서 정보 채우기, 사용량 제한 |
+| `data_pipeline` | `views.py` · `jobs.py` · `workers.py` · `views_kyobo.py` | 데이터 관리 화면, SSE 작업 실행기, 작업 7종, 교보 후보·썸네일 정리, `run_pipeline` 등 관리 커맨드 |
+| `config` | `settings.py` · `model_server.py` | 설정(환경 변수), FastAPI 호출 공용 |
 
-    subgraph chat["chat 앱"]
-        Session["ChatSession"]
-        Message["ChatMessage"]
-        Rec["ChatRecommendation"]
-    end
-
-    subgraph pipeline["data_pipeline 앱"]
-        PipelineView["SSE 파이프라인 뷰"]
-        Commands["관리 커맨드"]
-    end
-
-    BookList --> Book
-    BookList --> Embedding
-    BookList --> Kyobo
-    Session --> Message
-    Message --> Rec
-    Book --> Rec
-    pipeline --> books
-```
+정적 파일: `static/js/` (`base.js` 공통 · `chatbot.js`+`chatbot_blocks.js` 챗봇 · `pipeline.js` · `stats.js` · `book_form.js` · `members.js`), `static/css/` (`style.css` 공통 + 화면별).
 
 ---
 
 ## 3. 데이터 수집 파이프라인
 
-파이프라인은 웹 UI(데이터 관리 탭) 또는 CLI 커맨드로 실행합니다.
-
 ```mermaid
-flowchart TD
-    CSV["data.csv"] --> LoadBooks["load_books 커맨드"]
-    LoadBooks --> DB_init["book_list + books 초기 생성"]
-
-    DB_init --> Step1
-    DB_init --> Step4
-    DB_init --> Step5
-    DB_init --> Step6
-
-    subgraph pipeline["파이프라인 (순서 실행)"]
-        Step1["① 정보 수집 (교보문고)"] --> Step2["② 난이도 분류 (LLM)"] --> Step3["③ 임베딩 생성 (nv-embedqa)"]
-    end
-
-    subgraph extra["별도 파이프라인"]
-        Step4["출판 연도 추출"]
-        Step5["카테고리 분류 (LLM)"]
-        Step6["교보문고 후보 수집 → 수동 선택"]
-    end
-
-    pipeline --> DB_final[("PostgreSQL")]
-    extra --> DB_final
+graph TD
+    A["도서 추가 (화면 · data.csv load_books)"] --> B["교보문고 검색·상세 수집<br/>소개 · 목차 · 썸네일 · 판차"]
+    B --> C["LLM 분류 (FastAPI /embed/classify*)<br/>난이도 · 카테고리"]
+    C --> D["임베딩 (FastAPI /embed/book)<br/>book_embeddings (BookList 단위)"]
 ```
 
-### 정보 수집 전략
-
-```
-교보문고 검색 → 후보 선택 → 상세 페이지 스크래핑 → description · toc · thumbnail_url
-```
-
-### 난이도 분류 플로우 (v2 — 미리보기 방식)
-
-```mermaid
-flowchart LR
-    AllBooks["설명 있는 전체 도서"] --> LLM["NVIDIA NIM LLM 분류"]
-    LLM --> Preview["결과 미리보기 테이블"]
-    Preview --> Select["관리자 항목 선택/해제"]
-    Select --> Apply["DB 반영"]
-    Select --> Cancel["취소 (미반영)"]
-```
+- 새 `Book`이 생기면 `books/signals.py`가 백그라운드로 위 과정을 실행 (`run_book_pipeline`)
+- 데이터 관리 화면(`/pipeline/`)에서 단계별 작업을 따로 실행 가능. 분류 2종은 **미리보기 → 체크한 항목만 반영**
+- 같은 책의 여러 도서 코드는 `BookList` 하나에 연결 → 임베딩도 BookList 단위 (중복 방지)
 
 ---
 
 ## 4. 챗봇 응답 흐름
 
 ```mermaid
-flowchart TD
-    User(["사용자 질문"]) --> Django["Django /chat/api/"]
-    Django --> FastAPI["FastAPI /chat/message"]
-    FastAPI --> Classifier["Classifier (정규식 + LLM)"]
+sequenceDiagram
+    participant B as 브라우저 (chatbot.js)
+    participant D as Django (chat)
+    participant F as FastAPI (/chat/respond)
+    participant DB as PostgreSQL
 
-    Classifier -->|keyword_search| KW["ILIKE DB 검색 (LLM 없음)"]
-    Classifier -->|out_of_scope| OOS["거절 안내 반환"]
-    Classifier -->|level_based| LB_ext["난이도 추출 → 필터 벡터 검색"]
-    Classifier -->|specific_search| VS["벡터 검색 (pgvector)"]
-    Classifier -->|goal_oriented| VS
-    Classifier -->|career_certification| VS
-
-    KW --> Resp["Django 후처리 + DB 저장"]
-    OOS --> Resp
-    LB_ext --> LB_chain["level_based_chain (LLM)"] --> Resp
-    VS --> Chain["해당 체인 (LLM)"] --> Resp
-
-    Resp --> Browser(["브라우저 응답 (JSON / SSE)"])
+    B->>D: POST /chat/api/sessions/<uuid>/messages/ {message}
+    D->>D: 소유자 확인 · 사용량 제한 (Redis)
+    D->>DB: 직전 대화 6개 · 직전 추천 id
+    D->>F: {message, history, exclude_book_list_ids} + X-Internal-Token · X-Owner-Key
+    F->>F: 분석기 → 검색 → 작성기/서버 블록 (chain.md)
+    F-->>D: {envelope(블록, book_list_id만), summary, recommendations}
+    D->>DB: 메시지·봉투·추천 저장
+    D->>D: 봉투에 도서 표시 정보 채움 (book_cards_payload)
+    D-->>B: {session, reply}
+    B->>B: chatbot_blocks.js가 블록 렌더링
 ```
+
+응답은 일괄(스트리밍 아님)입니다. 보존 정책: 비로그인 마지막 대화 후 24시간, 로그인 약 6개월, 소유자당 최대 5개 ([accounts-chat.md](accounts-chat.md) §4).
 
 ---
 
-## 5. DB 테이블 의존 관계
-
-```mermaid
-graph LR
-    publishers --> book_list
-    authors --> book_list
-    book_list --> books
-    book_list --> book_embeddings
-    book_list --> book_list_categories
-    categories --> book_list_categories
-    book_list --> kyobo_candidates
-    chat_sessions --> chat_messages
-    chat_messages --> chat_recommendations
-    books --> chat_recommendations
-```
-
----
-
-## 6. SSE 스트리밍 시퀀스
+## 5. 데이터 관리 작업 (SSE)
 
 ```mermaid
 sequenceDiagram
-    participant B as 브라우저
-    participant D as Django
-    participant F as FastAPI
-    participant L as NVIDIA NIM
+    participant B as 브라우저 (pipeline.js)
+    participant D as Django (data_pipeline)
+    participant W as 작업 스레드 (workers.py)
 
-    B->>D: POST /chat/api/message/stream/
-    D->>F: POST /chat/message/stream
-    F->>L: classify_question()
-    L-->>F: question_type
-
-    alt keyword_search
-        F->>F: retrieve_books_by_keyword (DB ILIKE)
-        F-->>D: answer_chunk
-        F-->>D: done + recommendations
-    else out_of_scope
-        F-->>D: answer_chunk (거절)
-        F-->>D: done + []
-    else level_based
-        F->>F: extract_difficulty + vector_search_by_difficulty
-        F->>L: astream
-        loop 토큰
-            L-->>F: chunk
-            F-->>D: answer_chunk
-            D-->>B: answer_chunk
-        end
-        F-->>D: done + recommendations
-    else specific / goal / career
-        F->>F: vector_search
-        F->>L: astream
-        loop 토큰
-            L-->>F: chunk
-            F-->>D: answer_chunk
-            D-->>B: answer_chunk
-        end
-        F-->>D: done + recommendations
+    B->>D: POST /pipeline/<job>/run/
+    D->>W: start_job → 스레드 시작
+    D-->>B: {job_id}
+    B->>D: GET /pipeline/<job>/stream/<job_id>/ (EventSource)
+    loop 대상 도서마다
+        W-->>D: progress / log (Queue)
+        D-->>B: data: {...}
     end
-
-    D->>D: _enrich_recommendations + _save_stream_result
-    D-->>B: done + enriched recommendations
+    W-->>D: complete | preview | cancelled | fatal
+    D-->>B: 마지막 이벤트 후 스트림 종료
+    Note over B,D: 중단: POST /pipeline/stop/<job_id>/
 ```
 
 ---
 
-## 7. Rate Limiting
+## 6. 사용량 제한
 
-| 엔드포인트 | 제한 |
-|---|---|
-| `POST /chat/message` | 30회 / 분 / IP |
-| `POST /chat/message/stream` | 30회 / 분 / IP |
+| 위치 | 기준 | 기본값 |
+|---|---|---|
+| Django `chat/limits.py` | 소유자(계정·익명 키) | `CHAT_RATE_PER_MINUTE=10`, `CHAT_RATE_PER_DAY=200` |
+| Django `chat/limits.py` | IP (`CF-Connecting-IP` 또는 접속 주소) | 소유자 한도의 3배 |
+| FastAPI slowapi | `X-Owner-Key` (해시된 소유자 키) | `CHAT_RATE_LIMIT=20/minute` |
 
-초과 시 `429 Too Many Requests`. Django 챗봇 뷰에서 429 응답을 감지하여 사용자에게 안내합니다.
+초과 시 429 → 화면에 안내. Redis 장애 시에는 제한하지 않음 (서비스 유지 우선).

@@ -1,443 +1,176 @@
 # READ:ME API 문서
 
-> 최종 업데이트: 2026-04-16
+> 최종 업데이트: 2026-12-08 (URL 목록은 `manage.py show_urls` 대신 `get_resolver()`로 뽑아 확인)
 > FastAPI 자동 문서: `http://localhost:8001/docs`
+> 챗봇 응답 블록 형식: [chatbot-design.md](chatbot-design.md) §3
+
+권한 표기: **공개** (누구나) · **매니저** (매니저·관리자, 아니면 `/`로 302) · **관리자** (Discord 관리자 + 관리자 로그인)
+POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필요합니다.
 
 ---
 
-## Django REST API (포트 8000)
+## 1. Django (포트 8000)
 
-### 챗봇
+### 1-1. 화면
 
-#### POST `/chat/message/`
-일반 모드 채팅 메시지 전송 (JSON 응답).
+| URL | 권한 | 설명 |
+|---|---|---|
+| `/` | 공개 | 도서 목록 (`?q=` 제목·저자·도서 코드, `?difficulty=`, `?category=`) |
+| `/books/<pk>/` | 공개 | 도서 상세 (비활성 도서는 404) |
+| `/chat/` | 공개 | AI 챗봇 (비로그인은 익명 쿠키 `readme_anon`로 24시간 보관) |
+| `/stats/` | 매니저 | 통계 |
+| `/manage/` · `/manage/add/` · `/manage/<pk>/edit/` | 매니저 | 도서 관리 · 추가 · 수정 |
+| `/pipeline/` | 매니저 | 데이터 관리 (수집·분류·임베딩 작업) |
+| `/members/` · `/members/courses/` | 관리자 | 계정 관리 · 교육과정 편집 (`/accounts/manage/`, `/accounts/courses/`는 리다이렉트) |
+| `/accounts/login/` | Discord 로그인 | 관리자 로그인 |
+| `/accounts/onboarding/` | Discord 로그인 | 최초 가입 시 교육과정·기수 선택 |
+| `/accounts/discord/login/` · `/accounts/discord/callback/` | 공개 | Discord OAuth2 (`?next=` 같은 사이트 경로만 허용) |
+| `POST /accounts/logout/` | 로그인 | 전체 로그아웃 |
+| `POST /accounts/admin-logout/` | 관리자 | 관리자 로그인만 해제 (Discord 로그인 유지) |
 
-**Request**
+### 1-2. 챗봇 API (공개 — 소유자는 로그인 사용자 또는 익명 쿠키)
+
+다른 소유자의 세션은 모든 API에서 **404**로 처리합니다.
+
+#### GET `/chat/api/sessions/`
 ```json
-{
-  "message": "파이썬 입문서 추천해줘",
-  "session_id": "abc123"
-}
+{ "sessions": [{ "id": "uuid", "title": "장고 책 추천해줘", "last_active_at": "2026-12-08T10:00:00+09:00" }],
+  "limit": 5, "authenticated": false }
 ```
 
-**Response** `200 OK`
+#### GET `/chat/api/sessions/<uuid>/`
+세션 + 메시지. assistant 메시지는 저장된 봉투에 **현재 도서 정보를 채워** 돌려줍니다 (삭제·비활성 도서 카드는 빠짐).
 ```json
-{
-  "answer": "파이썬 입문에 좋은 책을 추천드립니다...",
-  "question_type": "specific_search",
-  "recommendations": [
-    {
-      "id": 12,
-      "book_list_id": 5,
-      "title": "점프 투 파이썬",
-      "author": "박응용",
-      "publisher": "이지스퍼블리싱",
-      "difficulty": "입문",
-      "thumbnail_url": "https://...",
-      "score": 0.87,
-      "rank": 1,
-      "book_code": "D-012"
-    }
-  ]
-}
-```
-
-**Error Responses**
-
-| Status | 상황 |
-|--------|------|
-| 429 | Rate Limit 초과 (AI 서버) |
-| 500 | 서버 내부 오류 |
-
----
-
-#### POST `/chat/message/stream/`
-스트리밍 모드 채팅 메시지 전송 (SSE).
-
-**Request** — `/chat/message/`와 동일
-
-**Response** `text/event-stream` — 각 이벤트는 `data: {...}` 형식
-
-| `type` | 필드 | 설명 |
-|--------|------|------|
-| `answer_chunk` | `content` | LLM 응답 토큰 (점진적으로 수신) |
-| `done` | `question_type`, `recommendations` | 스트림 종료 + 추천 도서 목록 |
-| `error` | `content` | 오류 메시지 (Rate Limit, 타임아웃 등) |
-
-```
-data: {"type": "answer_chunk", "content": "파이썬"}
-data: {"type": "answer_chunk", "content": " 입문에"}
-data: {"type": "done", "question_type": "specific_search", "recommendations": [...]}
-```
-
----
-
-#### GET `/chat/history/`
-현재 세션의 채팅 히스토리 조회.
-
-**Response** `200 OK`
-```json
-{
+{ "id": "uuid", "title": "...", "last_active_at": "...",
   "messages": [
-    {"role": "user", "content": "파이썬 추천해줘"},
-    {"role": "assistant", "content": "점프 투 파이썬을 추천드립니다..."}
-  ]
-}
+    { "role": "user", "content": "장고 책 추천해줘" },
+    { "role": "assistant", "content": "요약 텍스트", "envelope": { "schema_version": "rf-1", "intent": "specific_search", "format": "book_cards", "blocks": [ ... ] } }
+  ] }
 ```
+
+#### PATCH `/chat/api/sessions/<uuid>/`
+`{"title": "새 이름"}` → 1~50자 (공백 정리). 마지막 대화 시각은 바뀌지 않음. 400 `invalid_title`.
+
+#### DELETE `/chat/api/sessions/<uuid>/`
+204.
+
+#### POST `/chat/api/sessions/<uuid>/messages/`
+세션 id는 클라이언트가 만든 UUID. 없으면 새 세션을 만듭니다 (첫 질문이 제목).
+```json
+// 요청
+{ "message": "파이썬 입문서 추천해줘" }
+// 200
+{ "session": { "id": "uuid", "title": "...", "last_active_at": "..." },
+  "reply": { "role": "assistant", "content": "...", "envelope": { ... } } }
+```
+
+| 상태 | `error` | 경우 |
+|---|---|---|
+| 400 | `bad_request` · `empty` · `too_long` | JSON 오류 · 빈 메시지 · 2,000자 초과 (`CHAT_MESSAGE_MAX_LENGTH`) |
+| 404 | `not_found` | 다른 소유자의 세션 · 만료 |
+| 409 | `session_limit` | 새 세션인데 소유자 세션이 `CHAT_MAX_SESSIONS`개 |
+| 429 | `rate_limited` | `CHAT_RATE_PER_MINUTE`/`PER_DAY` 초과 (IP는 3배). `Retry-After` 헤더 |
+| 502 | `model_error` | 모델 서버 연결 실패·오류·형식 이상 (새 세션은 만들지 않음) |
+| 503 | `busy` | 모델 서버·LLM 429 |
+
+직전 대화(최근 6개)와 직전 추천 도서는 **DB에서** 읽어 FastAPI로 넘깁니다 (클라이언트 값을 믿지 않음).
+
+### 1-3. 통계 (매니저)
+
+| URL | 응답 |
+|---|---|
+| GET `/stats/api/` | `{summary, cat_counts, stack_data, diff_counts, pub_top, heat_data}` (5분 캐시) |
+| GET `/stats/books/?cat=웹 개발&tech=Spring` | `{books: [{id, title, difficulty}] (최대 50), total, tech}` |
+
+### 1-4. 도서 관리 AJAX (매니저)
+
+| URL | 요청 → 응답 |
+|---|---|
+| POST `/manage/scrape-url/` | `{url}` → `{status: "ok", data: {...}}` · `{status: "unsupported"}` (교보문고 링크만) · `{status: "error", message}` |
+| POST `/manage/<pk>/apply-thumbnail/` | `{thumbnail_url}` → `{ok, saved}` |
+| POST `/manage/<pk>/collect/` | `{force}` → `{ok, ...수집 결과}` |
+| POST `/manage/sync-thumbnails/` | → `{ok, message, total}` (백그라운드, 진행 중이면 `ok: false`) |
+| POST `/manage/<pk>/delete/` | 폼 제출 → `/manage/`로 302 |
+
+### 1-5. 데이터 관리 파이프라인 (매니저)
+
+작업 7종은 모두 같은 방식입니다: **run(POST) → `{job_id}` → stream(SSE) 구독 → 중단은 stop**.
+
+| 작업 | run | stream | 대상 |
+|---|---|---|---|
+| 전체 파이프라인 | `/pipeline/run/` | `/pipeline/stream/<job_id>/` | 전체 BookList (수집 → 분류 → 임베딩, 3개 병렬) |
+| 데이터 수집 | `/pipeline/collect/run/` | `/pipeline/collect/stream/<job_id>/` | 소개가 없는 도서 |
+| 카테고리 분류 | `/pipeline/category/run/` | `/pipeline/category/stream/<job_id>/` | 소개가 있는 도서 → **미리보기** |
+| 난이도 분류 | `/pipeline/classify/run/` | `/pipeline/classify/stream/<job_id>/` | 소개가 있는 도서 → **미리보기** |
+| 임베딩 | `/pipeline/embed/run/` | `/pipeline/embed/stream/<job_id>/` | 소개가 있는 도서 |
+| 연도 추출 | `/pipeline/year/run/` | `/pipeline/year/stream/<job_id>/` | 전체 |
+| 교보문고 후보 수집 | `/pipeline/kyobo/run/` (`{resume: true}`) | `/pipeline/kyobo/stream/<job_id>/` | 후보가 없는 도서 (화면 버튼 없음) |
+
+- run 응답: 200 `{job_id}` · 404 `{error}` (대상 없음) · 409 `{error}` (실행 중, body `{force: true}`로 다시 시작)
+- POST `/pipeline/stop/<job_id>/` → `{ok: true}` · 404
+- SSE 이벤트 (`data: {...}`, 30초마다 `: keepalive`). 형식 정의는 `data_pipeline/workers.py` 상단 주석
+
+| type | 필드 |
+|---|---|
+| `start` | `total` (`skipped` — 교보) |
+| `progress` | `done, total, current` |
+| `step` | `title, step` (전체 파이프라인) |
+| `log` | `status: success\|error, title` + `messages` · `difficulty` · `categories` · `year` · `count` · `error` |
+| `candidates` | `title, book_list_id, candidates` (전체 파이프라인, 후보 2개 이상) |
+| `complete` / `preview` | `done, errors, total` (+ `results` — 분류 2종) |
+| `cancelled` | `done, total` |
+| `fatal` · `error` | `error` (`error`는 잘못된 job_id) |
+
+분류 미리보기 반영:
+
+| URL | 요청 → 응답 |
+|---|---|
+| POST `/pipeline/classify/apply/` | `{items: [{book_list_id, difficulty}]}` → `{ok, applied}` |
+| POST `/pipeline/category/apply/` | `{items: [{book_list_id, categories: [이름]}]}` → `{ok, applied}` |
+
+교보문고 후보 · 썸네일 · 통계 카드:
+
+| URL | 요청 → 응답 |
+|---|---|
+| GET `/pipeline/books-list/?type=uncollected\|no_category\|no_difficulty\|no_embedding` | `{books: [{title, book_code, url}]}` (최대 200) |
+| POST `/pipeline/candidates/search/` | `{book_list_id}` → `{candidates}` (화면에서 호출하지 않음) |
+| POST `/pipeline/candidates/apply/` | `{book_list_id, href}` → `{ok, updated_fields}` |
+| GET `/pipeline/kyobo/candidates/` | `{groups: [{book_list_id, book_title, book_codes, candidates: [{id, title, subtitle, href, edition_info}]}]}` |
+| POST `/pipeline/kyobo/apply/` | `{book_list_id, href}` → `{ok, updated_fields}` (상세 수집 후 덮어쓰기, 후보 삭제) |
+| POST `/pipeline/kyobo/dismiss/` | `{book_list_id}` → `{ok, deleted}` |
+| POST `/pipeline/kyobo/reset/` | → `{ok, deleted}` |
+| GET `/pipeline/thumbnails/scan/` | `{count, files}` (DB가 참조하지 않는 `thumbnails/` 파일) |
+| POST `/pipeline/thumbnails/clean/` | `{deleted, failed, files}` |
 
 ---
 
-### 도서
+## 2. FastAPI 모델 서버 (포트 8001, Django만 호출)
 
-#### GET `/books/`
-도서 목록 조회 (필터 지원).
+`INTERNAL_API_TOKEN`이 설정돼 있으면 `/health` 외 모든 요청에 `X-Internal-Token` 헤더가 같아야 합니다 (아니면 401).
+호스트에는 `127.0.0.1:8001`로만 열려 있습니다.
 
-**Query Parameters**
-
-| 파라미터 | 타입 | 설명 |
-|---------|------|------|
-| `q` | string | 제목·저자 검색어 |
-| `difficulty` | string | `입문 \| 초급 \| 중급 \| 고급 \| 미분류` |
-| `category` | int | 카테고리 ID |
-
-**Response** `200 OK` — HTML 페이지 렌더링
-
----
-
-#### GET `/books/<id>/`
-도서 상세 정보 조회.
-
-**Response** `200 OK` — HTML 페이지 렌더링
-
----
-
-### 데이터 파이프라인 (staff 전용)
-
-#### POST `/pipeline/run/`
-전체 파이프라인 시작 (도서 정보 수집 → 난이도 분류 → 임베딩 생성).
-
-**Response** `200 OK`
+#### POST `/chat/respond`
 ```json
-{ "job_id": "550e8400-e29b-41d4-a716-446655440000" }
+// 요청 (Django가 DB에서 조립)
+{ "message": "장고 책 추천해줘",
+  "history": [{ "role": "user", "content": "..." }, { "role": "assistant", "content": "..." }],
+  "exclude_book_list_ids": [12, 40] }
+// 200
+{ "envelope": { "schema_version": "rf-1", "intent": "specific_search", "format": "book_cards", "blocks": [ ... ] },
+  "question_type": "specific_search", "format": "book_cards",
+  "summary": "대화 기록용 요약", "recommendations": [{ "book_list_id": 12, "score": 0.52, "rank": 1 }], "meta": {} }
 ```
-
-**Error** `409 Conflict` — 이미 실행 중
-
----
-
-#### GET `/pipeline/stream/<job_id>/`
-파이프라인 진행 상황 SSE 스트림.
-
-| `type` | 필드 | 설명 |
-|--------|------|------|
-| `start` | `total` | 처리 대상 도서 수 |
-| `progress` | `done`, `total`, `current` | 진행 상황 |
-| `step` | `title`, `step` | 현재 도서 단계 |
-| `log` | `status`, `title`, `messages` | 처리 결과 로그 |
-| `candidates` | `title`, `book_list_id`, `candidates` | 교보문고 후보 도서 목록 |
-| `cancelled` | `done`, `total` | 작업 취소 |
-| `complete` | `done`, `errors`, `total` | 완료 |
-| `fatal` | `error` | 치명적 오류 |
-
----
-
-#### POST `/pipeline/stop/<job_id>/`
-실행 중인 파이프라인 작업 중단.
-
-**Response** `200 OK`
-```json
-{ "ok": true }
-```
-
----
-
-#### POST `/pipeline/embed/run/`
-임베딩 누락 도서 처리 시작.
-
-#### GET `/pipeline/embed/stream/<job_id>/`
-임베딩 진행 상황 SSE (파이프라인과 동일한 이벤트 형식).
-
----
-
-#### POST `/pipeline/classify/run/`
-전체 도서(설명 있는) 난이도 분류 시작. 결과는 DB에 즉시 저장하지 않고 `preview` 이벤트로 반환합니다.
-
-#### GET `/pipeline/classify/stream/<job_id>/`
-난이도 분류 진행 상황 SSE.
-
-| `type` | 필드 | 설명 |
-|--------|------|------|
-| `start` | `total` | 처리 대상 도서 수 |
-| `progress` | `done`, `total`, `current` | 진행 상황 |
-| `log` | `status`, `title`, `difficulty` | 도서별 분류 결과 |
-| `cancelled` | `done`, `total` | 작업 취소 |
-| `preview` | `done`, `errors`, `total`, `results` | 분류 완료 + 결과 목록 |
-| `fatal` | `error` | 치명적 오류 |
-
-`preview.results` 형식:
-```json
-[
-  {
-    "book_list_id": 5,
-    "title": "점프 투 파이썬",
-    "old_difficulty": "",
-    "new_difficulty": "입문"
-  }
-]
-```
-
-#### POST `/pipeline/classify/apply/`
-난이도 분류 미리보기 결과를 선택적으로 DB에 반영합니다.
-
-**Request**
-```json
-{
-  "items": [
-    { "book_list_id": 5, "difficulty": "입문" },
-    { "book_list_id": 12, "difficulty": "중급" }
-  ]
-}
-```
-
-**Response** `200 OK`
-```json
-{ "ok": true, "applied": 2 }
-```
-
----
-
-#### POST `/pipeline/year/run/`
-출판 연도 추출 시작.
-
-#### GET `/pipeline/year/stream/<job_id>/`
-연도 추출 진행 상황 SSE.
-
----
-
-#### POST `/pipeline/category/run/`
-카테고리 분류 시작.
-
-#### GET `/pipeline/category/stream/<job_id>/`
-카테고리 분류 진행 상황 SSE.
-
----
-
-#### POST `/pipeline/candidates/search/`
-교보문고 도서 후보 검색 (staff 전용, AJAX).
-
-**Request**
-```json
-{ "book_list_id": 42 }
-```
-
-**Response** `200 OK`
-```json
-{
-  "candidates": [
-    {
-      "title": "점프 투 파이썬",
-      "href": "https://product.kyobobook.co.kr/detail/...",
-      "subtitle": "박응용",
-      "edition_info": "4판"
-    }
-  ]
-}
-```
-
----
-
-#### POST `/pipeline/candidates/apply/`
-선택한 교보문고 후보 도서 정보 적용 (staff 전용, AJAX).
-
-**Request**
-```json
-{ "book_list_id": 42, "href": "https://product.kyobobook.co.kr/detail/..." }
-```
-
-**Response** `200 OK`
-```json
-{ "ok": true, "updated_fields": ["thumbnail_url", "description", "toc"] }
-```
-
----
-
-#### POST `/pipeline/kyobo/run/`
-교보문고 후보 수집 파이프라인 시작.
-
-#### GET `/pipeline/kyobo/stream/<job_id>/`
-교보문고 후보 수집 진행 상황 SSE.
-
-#### GET `/pipeline/kyobo/candidates/`
-저장된 교보문고 후보 목록 반환 (AJAX).
-
-**Response** `200 OK`
-```json
-{
-  "groups": [
-    {
-      "book_list_id": 42,
-      "book_title": "점프 투 파이썬",
-      "book_codes": ["D-012"],
-      "candidates": [
-        { "title": "점프 투 파이썬", "subtitle": "박응용", "href": "https://...", "edition_info": "" }
-      ]
-    }
-  ]
-}
-```
-
-#### POST `/pipeline/kyobo/apply/`
-교보문고 후보 상세 수집 후 DB 덮어쓰기 (AJAX).
-
-**Request**
-```json
-{ "book_list_id": 42, "href": "https://product.kyobobook.co.kr/detail/..." }
-```
-
-**Response** `200 OK`
-```json
-{ "ok": true, "updated_fields": ["description", "toc", "thumbnail_url"] }
-```
-
-#### POST `/pipeline/kyobo/dismiss/`
-교보문고 후보 건너뜀 (AJAX).
-
-**Request**
-```json
-{ "book_list_id": 42 }
-```
-
-**Response** `200 OK`
-```json
-{ "ok": true }
-```
-
-#### POST `/pipeline/kyobo/reset/`
-수집된 교보문고 후보 전체 초기화 (AJAX).
-
----
-
-#### GET `/pipeline/thumbnails/scan/`
-미사용 썸네일 파일 목록 반환 (AJAX).
-
-#### POST `/pipeline/thumbnails/clean/`
-미사용 썸네일 파일 일괄 삭제 (AJAX).
-
----
-
-## FastAPI 모델 서버 API (포트 8001)
-
-> Django 서버에서 내부적으로 호출합니다. 직접 외부 호출은 권장하지 않습니다.
-> 자동 문서: `http://localhost:8001/docs`
-
-### 챗봇
-
-#### POST `/chat/message`
-질문 분류 + LLM 응답 + 벡터 검색 (Rate Limit: 30회/분/IP).
-
-**Request**
-```json
-{
-  "message": "파이썬 입문서 추천해줘",
-  "history": [
-    {"role": "user", "content": "이전 질문"},
-    {"role": "assistant", "content": "이전 답변"}
-  ],
-  "session_id": "abc123"
-}
-```
-
-**Response** `200 OK`
-```json
-{
-  "answer": "파이썬 입문에 좋은 책을...",
-  "question_type": "specific_search",
-  "recommendations": [
-    { "book_list_id": 5, "score": 0.87, "rank": 1 }
-  ]
-}
-```
-
-**질문 유형 (`question_type`)**
-
-| 값 | 분류 방식 | 설명 |
-|----|------|------|
-| `keyword_search` | 정규식 즉시 감지 | 도서 목록 직접 조회 (LLM 없음) |
-| `specific_search` | LLM | 특정 기술·키워드 탐색 |
-| `goal_oriented` | LLM | 진로·목적 기반 큐레이션 |
-| `career_certification` | LLM | 자격증·포트폴리오 |
-| `level_based` | 정규식 / LLM | 수준별 추천 |
-| `out_of_scope` | LLM | 도서 무관 질문 |
-
----
-
-#### POST `/chat/message/stream`
-스트리밍 응답 (SSE, Rate Limit: 30회/분/IP).
-
----
-
-### 임베딩
+- 블록에는 `book_list_id`만 들어 있고, 도서 표시 값은 Django가 채웁니다.
+- 429: LLM 공급자 레이트 리밋 또는 소유자별 제한(`CHAT_RATE_LIMIT`, 키는 `X-Owner-Key`).
 
 #### POST `/embed/book`
-도서 임베딩 생성·갱신.
-
-**Request**
-```json
-{
-  "book_list_id": 5,
-  "title": "점프 투 파이썬",
-  "description": "파이썬 기초부터..."
-}
-```
-
-**Response** `200 OK`
-```json
-{ "ok": true, "book_list_id": 5 }
-```
-
----
+`{book_list_id, title, description}` → `{book_list_id, status}` (`book_embeddings` upsert)
 
 #### POST `/embed/classify`
-LLM 난이도 분류.
-
-**Request**
-```json
-{
-  "title": "점프 투 파이썬",
-  "description": "파이썬 기초부터...",
-  "reviews": ["쉽게 따라할 수 있어요"]
-}
-```
-
-**Response** `200 OK`
-```json
-{ "difficulty": "입문" }
-```
-
----
+`{title, description, reviews: []}` → `{difficulty}` (`입문`·`초급`·`중급`·`고급`, 실패 시 `중급`)
 
 #### POST `/embed/classify-category`
-LLM 카테고리 분류.
-
-**Request**
-```json
-{
-  "title": "점프 투 파이썬",
-  "description": "파이썬 기초부터..."
-}
-```
-
-**Response** `200 OK`
-```json
-{ "categories": ["프로그래밍 언어", "웹 개발"] }
-```
-
----
+`{title, description}` → `{categories: [이름]}` (DB `categories`에 있는 이름만, 실패 시 `IT 교양`)
 
 #### GET `/health`
-서버 헬스 체크.
-
-**Response** `200 OK`
-```json
-{ "status": "ok" }
-```
+`{"status": "ok"}` — 인증 없음 (docker 헬스체크)

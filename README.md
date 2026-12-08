@@ -9,13 +9,14 @@
 **READ:ME**는 IT·개발 도서 목록을 제공하고, AI 챗봇과의 대화를 통해 사용자의 수준과 목표에 맞는 책을 추천해 주는 웹 서비스입니다.
 
 - 도서 썸네일·설명·목차·난이도·카테고리 정보를 한눈에 확인
-- 학습 로드맵, 수준별 추천, 일반 도서 질문에 응답하는 챗봇 (마크다운 렌더링 지원)
-- 관리자 전용 **데이터 수집 페이지** — 실시간 Progress Bar + 로그로 파이프라인 시각화, **중지 버튼** 지원
+- AI 챗봇: 질문을 9가지 유형으로 분석해 **유형별 화면(블록)** 으로 답변 — 추천 카드, 수준별 단계, 로드맵, 자격증 키트, 도서 비교, 목차 검색 등
+- Discord 로그인 · 역할(수강생·매니저·관리자) · 교육과정 / 비로그인도 챗봇 사용 (24시간 보관)
+- 매니저 전용 **데이터 관리 페이지** — 실시간 진행률 + 로그, **중단 버튼**, 분류 결과 미리보기 후 반영
 - `book_list` 테이블로 중복 도서 수집 방지 (동일 책은 API 재호출 없이 재사용)
-- LLM 기반 **카테고리 자동 분류** — 도서 제목·설명을 분석해 12개 카테고리 중 1~3개 자동 태깅
+- LLM 기반 **카테고리 자동 분류** — 도서 제목·설명을 분석해 13개 카테고리 중 1~3개 자동 태깅
 - **교보문고 스크래핑 기반 정보 수집** — 검색 후보 중 선택해 설명·목차·썸네일 수집
 - **판차·출판 연도 자동 추출** — 제목에서 판차 정보 분리 저장, 연도 메타데이터 추출
-- **IP 기반 Rate Limiting** — FastAPI slowapi로 챗봇 API 과부하 방지
+- **사용량 제한** — 사용자(계정·익명 키)·IP 기준 분당/일일 한도 (Redis)
 
 ---
 
@@ -49,170 +50,111 @@
 
 ```
 READ-ME/
-├── django_server/                  # Django 웹 서버
-│   ├── config/               # 프로젝트 설정 (settings, urls, wsgi)
-│   ├── books/                # 도서 앱 (BookList·Book 모델, 뷰, 관리자)
-│   ├── chat/                 # 챗봇 앱 (세션, 메시지, 추천)
-│   ├── data_pipeline/        # 데이터 수집 페이지 + 관리 커맨드
-│   │   ├── views.py          # 파이프라인 UI + SSE 스트림 뷰 (중지 지원)
-│   │   ├── urls.py
-│   │   └── management/commands/
-│   │       ├── load_books.py
-│   │       └── run_pipeline.py
-│   ├── templates/
-│   │   ├── base.html
-│   │   ├── books/
-│   │   ├── chat/
-│   │   └── data_pipeline/
-│   ├── static/
-│   ├── entrypoint.sh         # 컨테이너 시작 스크립트 (migrate → collectstatic → gunicorn)
-│   └── manage.py
-├── fastapi_server/             # FastAPI 모델 서빙
-│   ├── routers/
-│   │   ├── chat.py           # 챗봇 추론 엔드포인트 (동기 + SSE 스트리밍)
-│   │   └── embed.py          # 임베딩 생성 엔드포인트 (book_list_id 기반)
-│   ├── chains/               # LangChain 체인 정의
-│   │   ├── classifier.py     # 질문 유형 분류기 (regex 사전 감지 + LLM)
-│   │   ├── keyword_search.py
-│   │   ├── specific_search.py
-│   │   ├── goal_oriented.py
-│   │   ├── level_based.py
-│   │   ├── career_certification.py
-│   │   ├── retriever.py      # pgvector 유사도 검색 + 후처리 필터
-│   │   └── utils.py
-│   ├── prompts/              # 프롬프트 템플릿
-│   ├── tests/
-│   │   ├── classifier_test_cases.json  # 유형별 50개, 총 300개 테스트 케이스
-│   │   ├── run_classifier_test.py      # 분류기 정확도 측정 스크립트
-│   │   └── locustfile.py               # 부하 테스트 (Locust)
-│   ├── limiter.py            # slowapi Rate Limiter
-│   ├── db.py                 # psycopg2 커넥션 풀
-│   └── main.py
-├── infra/
-│   └── init.sql              # PostgreSQL 초기화 (pgvector 확장 활성화)
-├── docs/
-│   ├── architecture.md       # 시스템 아키텍처 다이어그램 (Mermaid)
-│   ├── erd.md                # ERD (Mermaid)
-│   ├── schema.md             # DB DDL 및 설계 결정
-│   ├── chain.md              # LangChain 체인 분기 구조 (Mermaid)
-│   └── api.md                # API 엔드포인트 명세
-├── data.csv                  # 초기 도서 데이터
+├── .src/
+│   ├── django_server/            # Django 웹 서버 (포트 8000)
+│   │   ├── config/               # settings · urls · model_server(FastAPI 호출)
+│   │   ├── accounts/             # Discord 로그인 · JWT 쿠키 · 역할 · 교육과정 · 계정 관리
+│   │   ├── books/                # 도서 목록·상세·관리·통계 (services/ 패키지에 비즈니스 로직)
+│   │   ├── chat/                 # 챗봇 API · 채팅 저장/보존 · 사용량 제한
+│   │   ├── data_pipeline/        # 데이터 관리 화면 · SSE 작업(jobs/workers) · 관리 커맨드
+│   │   ├── templates/  static/   # 화면 (static/js, static/css)
+│   │   └── entrypoint.sh         # migrate → collectstatic → 관리자 생성 → gunicorn
+│   ├── fastapi_server/           # 모델 서버 (포트 8001, Django만 호출)
+│   │   ├── routers/              # /chat/respond · /embed/*
+│   │   ├── chains/               # 분석기 · 검색 · 작성기 · 서버 블록 · 분류
+│   │   ├── prompts/              # analyzer.md · composer/ · classify/
+│   │   ├── schemas/ formats/     # 응답 블록 스키마 · intent → 양식
+│   │   ├── constants.py          # 난이도 · 카테고리 · intent (Django와 같아야 함)
+│   │   └── tests/                # test_blocks · 분류기 정확도 · locust
+│   └── infra/init.sql            # pgvector 확장
+├── docker/                       # Dockerfile (django · fastapi)
+├── docs/                         # 아키텍처 · API · 체인 · 스키마 · ERD · 챗봇 설계 · 계정/채팅
+├── data.csv                      # 초기 도서 데이터 (읽기 전용)
 ├── docker-compose.yml
-├── Dockerfile.django_server
-├── Dockerfile.fastapi_server
-├── .env.example
-└── README.md
+└── .env.example
 ```
 
 ---
-
 ## DB 설계
 
-- [아키텍처 다이어그램](docs/architecture.md)
-- [ERD](docs/erd.md)
-- [스키마 상세 (DDL)](docs/schema.md)
-- [LangChain 체인 구조](docs/chain.md)
-- [API 명세](docs/api.md)
+- [아키텍처](docs/architecture.md) · [ERD](docs/erd.md) · [스키마](docs/schema.md) · [챗봇 체인](docs/chain.md) · [API](docs/api.md)
+- [챗봇 설계 (질문 분류 · 응답 블록 · 프롬프트)](docs/chatbot-design.md) · [계정 · 채팅 보존 정책](docs/accounts-chat.md)
 
 ### 핵심 테이블
 
 | 테이블 | 설명 |
 |---|---|
-| `publishers` | 출판사 (정규화) |
-| `authors` | 저자 (정규화) |
-| `categories` | 카테고리 (12종) |
 | `book_list` | **도서 정보 마스터** — `(title, edition, author, publisher)` 조합으로 중복 방지 |
-| `book_list_categories` | book_list ↔ categories 다대다 |
-| `books` | 도서 코드 레지스트리 — book_code(`D-NNN`) + book_list_id FK |
-| `book_embeddings` | pgvector 임베딩 (dim=1024, book_list 단위) |
-| `kyobo_candidates` | 교보문고 검색 후보 임시 저장 — 관리자 선택 후 book_list 덮어쓰기 |
-| `chat_sessions` | 챗봇 세션 (UUID, 비로그인 지원) |
-| `chat_messages` | 대화 메시지 및 질문 유형 |
-| `chat_recommendations` | 응답 추천 도서 + 유사도 점수 |
+| `books` | 도서 코드 — book_code(`D-NNN`) + book_list_id. 같은 책 여러 권은 BookList 하나에 연결 |
+| `publishers` · `authors` · `categories`(13종) · `book_list_categories` | 정규화 · 카테고리 다대다 |
+| `book_embeddings` | pgvector 임베딩 (2048차원, HNSW, book_list 단위) |
+| `kyobo_candidates` | 교보문고 검색 후보 임시 저장 — 선택 후 book_list 덮어쓰기 |
+| `courses` · `user_social_accounts` | 교육과정 · Discord 계정(역할·기수) |
+| `chat_sessions` · `chat_messages` · `chat_recommendations` | 채팅 (로그인/익명 소유자) · 메시지와 응답 블록(jsonb) · 추천 도서 |
 
-### `book_list` 주요 컬럼
+### 중복 수집 방지
 
-| 컬럼 | 설명 |
-|---|---|
-| `title` | 판차 제거 후 정제된 도서명 |
-| `subtitle` | 부제 |
-| `edition` | 판차 정보 (`(개정2판)`, `(심화편)` 등, 제목에서 분리) |
-| `publication_year` | 출판 연도 (제목·설명에서 자동 추출, 4자리) |
-| `description` | 도서 소개 (최대 2,000자) |
-| `toc` | 목차 (최대 8,000자) |
-| `difficulty` | 난이도 (`입문` / `초급` / `중급` / `고급`) |
-| `thumbnail_url` | 표지 이미지 원본 소스 URL |
-| `thumbnail` | 로컬 저장 썸네일 파일 경로 (표시 시 우선 사용) |
-
-### 중복 수집 방지 로직
-
-`book_list` 테이블의 `(title, edition, author, publisher)` UNIQUE 제약으로 동일 책의 중복 수집을 방지합니다.
-
-파이프라인 실행 시:
-- `description` / `toc` / `thumbnail_url`이 이미 있으면 정보 수집 **건너뜀**
-- `difficulty`가 이미 있으면 LLM 난이도 분류 **건너뜀**
-- `book_embeddings`에 이미 존재하면 임베딩 생성 **건너뜀**
-- `categories`가 이미 연결되어 있으면 카테고리 분류 **건너뜀**
+`book_list`의 `(title, edition, author, publisher)` UNIQUE 제약으로 같은 책을 한 번만 수집합니다.
+파이프라인은 이미 있는 소개·목차·썸네일, 난이도, 임베딩은 **건너뜁니다**.
 
 ---
-
 ## 챗봇 질문 유형
 
-LLM이 사용자의 질문을 6가지 유형으로 분류한 후, 유형별 전용 체인으로 응답합니다.
-조회·목록 의도가 명확한 패턴은 LLM 호출 없이 정규식으로 즉시 분류합니다.
+분석기(LLM)가 질문을 9가지 유형으로 나누고, 유형마다 정해진 화면 양식(블록)으로 답합니다. LLM은 후보 도서 중 `book_list_id`만 고르고, 표시 정보는 서버가 채웁니다. 자세히: [docs/chain.md](docs/chain.md)
 
-| 유형 | 설명 | 예시 |
+| 유형 | 양식 | 예시 |
 |---|---|---|
-| `keyword_search` | 특정 키워드 도서 목록 조회 | "AWS 도서 조회해줘", "파이썬 책 있어?" |
-| `specific_search` | 특정 기술·도구 추천 요청 | "스프링 부트 책 추천해줘", "리액트 공부할 책 알려줘" |
-| `goal_oriented` | 진로·직업 목표 기반 추천 | "프론트엔드 개발자가 되고 싶어", "데이터 엔지니어로 전직하고 싶어" |
-| `career_certification` | 자격증 취득·코딩 테스트·취업 면접 준비 | "정보처리기사 실기 수험서", "코딩 테스트 준비 책 알려줘" |
-| `level_based` | 수준·숙련도 기반 추천 | "파이썬 중급자용 책", "생초보를 위한 자바 책" |
-| `out_of_scope` | IT·개발 도서와 무관한 질문 | "오늘 날씨 어때?", "요리책 추천해줘" |
+| `keyword_search` | 도서 표 (LLM 없음) | "AWS 도서 조회해줘", "파이썬 책 있어?" |
+| `specific_search` | 추천 카드 | "스프링 부트 책 추천해줘" |
+| `level_based` | 수준별 단계 | "파이썬 중급자용 책", "생초보를 위한 자바 책" |
+| `goal_oriented` | 로드맵 | "프론트엔드 개발자가 되고 싶어" |
+| `career_certification` | 자격증 키트 | "정보처리기사 실기 수험서", "코딩 테스트 준비" |
+| `book_detail` | 도서 설명 | "혼공 머신러닝 어떤 책이야?" |
+| `toc_lookup` | 목차 검색 / 전체 목차 | "클래스 다루는 책", "점프 투 파이썬 목차 알려줘" |
+| `compare` | 도서 비교 | "이것이 자바다랑 자바의 정석 비교해줘" |
+| `out_of_scope` | 안내 (LLM 없음) | "오늘 날씨 어때?" |
 
-추천 카드는 유사도 threshold 이상인 도서를 최대 3개 기본 노출, 초과분은 **더보기**로 확인합니다.
+추천 카드는 기본 3권까지 보이고, 나머지는 **더보기**로 확인합니다 (모바일 동일).
 
 ---
-
 ## 도서 카테고리
 
-LLM(NVIDIA NIM)이 도서 제목과 설명을 분석하여 아래 12개 카테고리 중 **1~3개**를 자동으로 태깅합니다.
+LLM(NVIDIA NIM)이 도서 제목과 설명을 분석해 아래 13개 중 **1~3개**를 붙입니다. 목록의 기준은 DB `categories` 테이블과 FastAPI `constants.py`입니다.
 
 | 카테고리 | 설명 |
 |---|---|
-| 프로그래밍 언어 | Python, JavaScript, Java, C/C++, Go, Rust 등 언어별 도서 |
-| 웹 개발 | 프론트엔드(React, Vue 등) / 백엔드(Django, Spring, FastAPI 등) / 풀스택 |
+| 프로그래밍 언어 | Python, JavaScript, Java, C/C++, Go, Rust 등 |
+| 웹 개발 | 프론트엔드 / 백엔드 / 풀스택 |
 | 모바일 개발 | Android, iOS, Flutter, React Native 등 |
 | 데이터베이스 | SQL, NoSQL, DB 설계·최적화 |
-| 자료구조·알고리즘 | 코딩 테스트, 알고리즘 이론 |
-| 컴퓨터 과학 | 운영체제, 네트워크, 컴퓨터 구조, 컴파일러 |
-| 인공지능·데이터 | 머신러닝, 딥러닝, 데이터 분석, LLM·생성 AI |
-| DevOps·클라우드 | Docker, Kubernetes, CI/CD, AWS·GCP·Azure |
+| 자료구조·알고리즘 | 알고리즘 이론, 코딩 테스트 |
+| 컴퓨터 과학 | 운영체제, 네트워크, 컴퓨터 구조 |
+| 인공지능·데이터 | 머신러닝, 딥러닝, 데이터 분석, LLM |
+| DevOps·클라우드 | Docker, Kubernetes, CI/CD, AWS 등 |
 | 소프트웨어 공학 | 클린 코드, 설계 패턴, 테스트, 아키텍처 |
-| 보안 | 정보보안, 웹 보안, 자격증(정보처리기사, CISSP 등) |
-| 자격증·취업 | 수험서, 면접 준비, 코딩 테스트 |
-| IT 교양 | 개발 문화, 스타트업, 비개발자 대상 IT 입문 |
-
-> 분류 결과는 `book_list_categories` 테이블에 저장되며, 웹 UI 파이프라인 페이지에서 일괄 처리할 수 있습니다.
+| 보안 | 정보보안, 웹 보안 |
+| 자격증 | 정보처리기사·SQLD 등 수험서 |
+| 취업 | 면접 준비, 포트폴리오 |
+| IT 교양 | 개발 문화, 비개발자 대상 IT 입문 |
 
 ---
-
 ## 데이터 수집 파이프라인
 
 ### 방법 1 — 웹 UI (권장)
 
-관리자 계정으로 로그인 후 상단 **데이터 수집** 탭에서 각 버튼 클릭:
+매니저 이상으로 로그인 후 상단 **데이터 관리** 탭(`/pipeline/`)에서 각 버튼 클릭:
 - 실시간 Progress Bar로 진행 현황 확인
 - 도서별 성공/실패/에러 메시지 로그 표시
 - **중지 버튼**으로 실행 중인 파이프라인을 즉시 중단 가능
 
 | 파이프라인 | 설명 |
 |---|---|
-| 전체 수집 | 설명·목차·ISBN·썸네일 → 난이도 분류 → 임베딩 순으로 일괄 처리 |
-| 임베딩 누락 보정 | description 있으나 임베딩 없는 도서만 재처리 |
-| 난이도 분류 | 설명 있는 전체 도서를 LLM으로 재분류. 결과 미리보기 후 선택적으로 DB 반영 |
-| 출판 연도 추출 | publication_year 미등록 도서의 연도 자동 추출 |
-| 카테고리 분류 | categories 미태깅 도서만 LLM으로 카테고리 자동 분류 |
+| 전체 파이프라인 | 소개·목차·썸네일 수집 → 난이도 분류 → 임베딩 (3권씩 병렬) |
+| 데이터 수집 | 소개가 없는 도서만 수집 (분류·임베딩 없음) |
+| 카테고리 분류 | 소개가 있는 도서를 LLM으로 분류 → **미리보기 후 선택 반영** |
+| 난이도 분류 | 소개가 있는 도서를 LLM으로 분류 → 바뀐 항목만 **미리보기 후 선택 반영** |
+| 임베딩 | 소개가 있는 모든 도서의 임베딩 생성·갱신 |
+| 썸네일 일괄 갱신 · 연도 추출 · 교보문고 후보 선택 · 미사용 썸네일 정리 | |
 
 ### 방법 2 — CLI
 
@@ -242,7 +184,7 @@ docker compose exec backend python manage.py run_pipeline --book-id 1
 
 ## 환경 변수
 
-`.env.example`을 복사 후 값을 채워주세요.
+`.env.example`을 복사 후 값을 채워주세요. 전체 목록과 선택 항목(R2 저장소, 추천 임계값 등)은 `.env.example`에 있습니다.
 
 ```bash
 cp .env.example .env
@@ -250,21 +192,18 @@ cp .env.example .env
 
 | 변수 | 설명 |
 |---|---|
-| `DJANGO_SECRET_KEY` | Django 시크릿 키 |
-| `DJANGO_DEBUG` | 디버그 모드 (`True` / `False`) |
-| `ALLOWED_HOSTS` | 허용 호스트 (쉼표 구분, 예: `localhost,127.0.0.1`) |
-| `DJANGO_SUPERUSER_USERNAME` | 컨테이너 시작 시 자동 생성할 관리자 아이디 |
-| `DJANGO_SUPERUSER_PASSWORD` | 관리자 비밀번호 |
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | DB 접속 정보 |
-| `DATABASE_URL` | `postgresql://<USER>:<PW>@db:5432/<DB>` |
-| `NVIDIA_API_KEY` | NVIDIA NIM API 키 |
-| `NVIDIA_NIM_BASE_URL` / `NVIDIA_LLM_MODEL` / `NVIDIA_EMBEDDING_MODEL` | NVIDIA NIM 엔드포인트 |
-| `LANGCHAIN_API_KEY` | LangSmith 트레이싱 키 |
-| `MODEL_SERVER_URL` | FastAPI 서버 주소 (Docker: `http://fastapi_server:8001`) |
-| `RECOMMENDATION_THRESHOLD` | 추천 유사도 임계값 (기본: `0.5`) |
+| `DJANGO_SECRET_KEY` · `JWT_SECRET_KEY` | 시크릿 키 (배포 시 반드시 설정) |
+| `DJANGO_DEBUG` · `ALLOWED_HOSTS` · `CSRF_TRUSTED_ORIGINS` | 디버그 · 허용 호스트 · 프록시(Cloudflare Tunnel) 도메인 |
+| `DJANGO_SUPERUSER_USERNAME` / `_PASSWORD` / `_EMAIL` | 컨테이너 시작 시 자동 생성할 관리자 계정 |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` · `DATABASE_URL` | DB (`postgresql://<USER>:<PW>@db:5432/<DB>`) |
+| `NVIDIA_API_KEY` · `NVIDIA_NIM_BASE_URL` · `NVIDIA_LLM_MODEL` · `NVIDIA_EMBEDDING_MODEL` | LLM · 임베딩. `NVIDIA_ANALYZER_MODEL`로 분석기만 분리 가능 |
+| `LANGCHAIN_API_KEY` · `LANGCHAIN_PROJECT` | LangSmith 트레이싱 |
+| `MODEL_SERVER_URL` · `INTERNAL_API_TOKEN` | Django → FastAPI 주소 · 내부 인증 토큰 (배포 시 필수) |
+| `DISCORD_CLIENT_ID` · `DISCORD_CLIENT_SECRET` · `DISCORD_REDIRECT_URI` | Discord 로그인 (주소는 쉼표로 여러 개) |
+| `ADMIN_DISCORD_USERNAMES` | 관리자 로그인이 허용된 Discord 사용자명 |
+| `CHAT_RATE_PER_MINUTE` · `CHAT_RATE_PER_DAY` | 챗봇 사용량 제한 (사용자 기준, IP는 3배) |
 
 ---
-
 ## 실행 방법
 
 ### 사전 준비
@@ -289,7 +228,7 @@ docker compose logs -f backend
 docker compose exec backend python manage.py load_books
 
 # 5. 웹 브라우저에서 http://localhost:8000 접속
-#    관리자 로그인 후 '데이터 수집' 탭에서 파이프라인 실행
+#    Discord 로그인 → (관리자) /accounts/login/ → '데이터 관리' 탭에서 파이프라인 실행
 ```
 
 > migrate, collectstatic, 슈퍼유저 생성은 컨테이너 시작 시 **entrypoint.sh**가 자동으로 처리합니다.
@@ -308,44 +247,29 @@ docker compose down -v
 |---|---|
 | Django 웹 | http://localhost:8000 |
 | Django Admin | http://localhost:8000/admin |
-| FastAPI (모델 서버) | http://localhost:8001 |
+| FastAPI (모델 서버, 이 PC에서만) | http://localhost:8001 |
 | FastAPI Docs | http://localhost:8001/docs |
 
 ---
 
 ## 권한
 
-| 기능 | 비로그인 | 관리자 |
-|---|---|---|
-| 도서 목록 / 상세 조회 | O | O |
-| ChatBot 이용 | O | O |
-| 데이터 수집 페이지 접근 | X (메인으로 리다이렉트) | O |
-| Django Admin | X | O |
-| 도서 등록 / 수정 / 삭제 | X | O |
+| 기능 | 비로그인 | 수강생 | 매니저 | 관리자 |
+|---|---|---|---|---|
+| 도서 목록 / 상세 · AI 챗봇 | O (채팅 24시간 보관) | O (약 6개월) | O | O |
+| 통계 · 도서 관리 · 데이터 관리 | X | X | O | O |
+| 계정 관리 · Django Admin | X | X | X | O |
+
+관리자 = `ADMIN_DISCORD_USERNAMES`의 Discord 계정으로 로그인한 뒤 `/accounts/login/`에서 관리자 계정으로 한 번 더 로그인. 권한이 없는 화면은 도서 목록으로 이동합니다.
 
 ---
-
 ## 추천 정확도
 
-### 정렬 전략
+### 검색 · 정렬
 
-벡터 유사도 검색 후 `(정렬 키 1, 정렬 키 2)` 튜플로 재정렬합니다.
-
-| 쿼리 유형 | 1차 정렬 키 | 2차 정렬 키 | 비고 |
-|---|---|---|---|
-| 자격증 (`career_certification`) | `publication_year` DESC | `score` + 개정판 보너스 | 연도가 다르면 score와 무관하게 최신 연도 우선 |
-| 일반 쿼리 | 고정(0) | `score` + 연도 가중치 + 개정판 보너스 | 유사도 기반 정렬에 연도 가중치 합산 |
-
-**연도 가중치** (일반 쿼리)
-
-| 출판 연도 | 가중치 |
-|---|---|
-| 현재 연도 이상 | +0.05 |
-| 1년 전 | +0.03 |
-| 2~3년 전 | +0.01 |
-| 4년 이상 전 | +0.00 |
-
-**개정판 보너스**: `edition` 필드가 비어 있지 않으면 +0.02 (쿼리 유형 무관)
+- 질문 + 분석 키워드로 임베딩 검색 (질문 유형별 유사도 임계값, `RECOMMENDATION_THRESHOLD_*`)
+- 같은 책의 여러 판은 최신판 위주로 정리, 경계 근처 후보가 질문에 맞는지는 작성기 LLM이 판단 (맞지 않으면 안내 문구)
+- "그거 말고 다른 거"처럼 다시 묻는 질문은 직전 추천 도서를 제외
 
 ### 자격증 도서 필터링
 
@@ -360,44 +284,36 @@ docker compose down -v
 필터링 후 결과가 비면 원본 목록을 그대로 반환합니다 (안전 fallback).
 
 ---
-
 ## 테스트
 
-### 분류기 정확도 테스트
-
-질문 분류기의 정확도를 측정하는 테스트 스위트가 포함되어 있습니다.
-
 ```bash
-docker exec read-me-fastapi_server-1 python tests/run_classifier_test.py
+# Django (accounts · books · chat · data_pipeline)
+docker exec read-me-backend-1 python manage.py test --keepdb
+
+# FastAPI 단위 테스트 (블록 스키마 · 정리 · 프롬프트 치환)
+docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_blocks
 ```
 
-- 테스트 케이스: `fastapi_server/tests/classifier_test_cases.json` (유형별 50개, 총 300개)
-- 결과 파일: `fastapi_server/tests/classifier_results.md` / `classifier_results.csv`
-- 출력 형식: `| 질문 | 원하는 결과 | 실제 결과 | 통과 |`
+### 분류기 정확도 테스트 (LLM 호출)
+
+```bash
+docker exec -w /app read-me-fastapi_server-1 python tests/run_classifier_test.py --tag star   # 대표 질문 18개
+docker exec -w /app read-me-fastapi_server-1 python tests/run_classifier_test.py              # 전체 318개
+```
+
+- 테스트 케이스: `.src/fastapi_server/tests/classifier_test_cases.json`
+- 결과 파일: `.src/fastapi_server/tests/classifier_results.md` / `classifier_results.csv`
 
 ### 부하 테스트 (Locust)
 
-FastAPI 서버의 동시 처리 성능을 측정할 수 있습니다.
-
 ```bash
-# 패키지 설치
 pip install locust
-
-# 웹 UI 모드 (http://localhost:8089)
-locust -f fastapi_server/tests/locustfile.py --host http://localhost:8001
-
-# 헤드리스 모드 (HTML 리포트 생성)
-locust -f fastapi_server/tests/locustfile.py \
-    --host http://localhost:8001 \
-    --headless -u 20 -r 5 --run-time 60s \
-    --html fastapi_server/tests/load_report.html
+locust -f .src/fastapi_server/tests/locustfile.py --host http://localhost:8001
 ```
 
-- 시나리오: `/health`, `/chat/message` (동기), `/chat/message/stream` (SSE) — 6가지 질문 유형 고루 사용
-- 결과 파일: `load_report.html`, `load_stats_*.csv`
+- 시나리오: `/health`, `/chat/respond` (질문 유형 고루 사용). `INTERNAL_API_TOKEN`을 설정했다면 같은 값을 헤더로 넘겨야 합니다 (`locustfile.py` 참고)
 
 ---
-
 ## 트러블슈팅
 
 ### Django 서버에 접속이 안 될 때

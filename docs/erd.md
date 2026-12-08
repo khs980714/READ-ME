@@ -1,192 +1,153 @@
-# ERD (Entity Relationship Diagram)
+# ERD
 
-아래 다이어그램은 [Mermaid](https://mermaid.js.org/) 문법으로 작성되었습니다.  
-GitHub, Notion, VSCode(Mermaid Preview 확장) 등에서 렌더링됩니다.
+> 최종 업데이트: 2026-12-08 — 실행 중인 DB에서 뽑았습니다. 컬럼 설명은 [schema.md](schema.md).
+> [Mermaid](https://mermaid.js.org/) 문법 — GitHub, Notion, VSCode(Mermaid Preview)에서 렌더링됩니다.
+> 실제 컬럼 이름이 Mermaid 예약어와 겹치지 않도록 `타입 이름` 순으로 적었습니다 (`vector`는 pgvector 2048차원).
 
 ```mermaid
 erDiagram
 
-    %% ── 도서 도메인 ──────────────────────────────────────────
-
+    %% ── 도서 ──
     publishers {
-        int     id          PK
-        varchar name        UK
+        bigint id PK
+        varchar name UK
         timestamptz created_at
     }
-
     authors {
-        int     id          PK
-        varchar name        UK
+        bigint id PK
+        varchar name UK
         timestamptz created_at
     }
-
     categories {
-        int     id          PK
-        varchar name        UK
-        text    description
+        bigint id PK
+        varchar name UK
+        text description
         timestamptz created_at
     }
-
     book_list {
-        int      id                  PK
-        varchar  title                   "판차 제거 정제 제목"
-        varchar  subtitle                "부제 (있는 경우)"
-        varchar  edition                 "(개정2판) 등 분리된 판차"
-        smallint publication_year        "제목·설명에서 추출한 연도"
-        int      author_id          FK   "대표 저자"
-        int      publisher_id       FK
-        text     description             "도서 소개 (max 2,000자)"
-        text     toc                     "목차 (max 8,000자)"
-        enum     difficulty              "입문|초급|중급|고급"
-        text     thumbnail_url           "표지 이미지 원본 URL"
-        varchar  thumbnail               "로컬 저장 썸네일 파일 경로"
+        bigint id PK
+        varchar title
+        text description
+        varchar difficulty
+        varchar thumbnail_url
         timestamptz created_at
         timestamptz updated_at
+        bigint author_id FK
+        bigint publisher_id FK
+        text toc
+        varchar edition
+        smallint publication_year
+        varchar thumbnail
+        varchar subtitle
+        varchar source_url
     }
-
     book_list_categories {
-        int book_list_id    PK,FK
-        int category_id     PK,FK
+        bigint id PK
+        bigint book_list_id FK
+        bigint category_id FK
     }
-
     books {
-        int     id              PK
-        varchar book_code       UK  "D-246 등 원본 코드"
-        int     book_list_id    FK
-        bool    is_active
+        bigint id PK
+        varchar book_code UK
+        boolean is_active
         timestamptz created_at
         timestamptz updated_at
+        bigint book_list_id FK
     }
 
+    %% ── 검색·수집 ──
     book_embeddings {
-        int     id              PK
-        int     book_list_id    UK,FK  "book_list 단위 중복 방지"
-        vector  embedding              "dim=1024 (NVIDIA nv-embedqa-e5-v5)"
+        bigint id PK
+        bigint book_list_id FK,UK
+        vector embedding
         timestamptz created_at
         timestamptz updated_at
     }
-
     kyobo_candidates {
-        int     id              PK
-        int     book_list_id    FK     "연결된 도서 정보"
-        varchar title                  "교보문고 검색 결과 도서명"
-        varchar subtitle               "부제/저자"
-        url     href                   "교보문고 상세 페이지 URL"
-        varchar edition_info           "개정판 정보"
+        bigint id PK
+        varchar title
+        varchar subtitle
+        varchar href
+        varchar edition_info
         timestamptz created_at
+        bigint book_list_id FK
     }
 
-    %% ── 챗봇 도메인 ──────────────────────────────────────────
+    %% ── 계정 ──
+    courses {
+        bigint id PK
+        varchar name UK
+        boolean is_system
+        timestamptz created_at
+    }
+    user_social_accounts {
+        bigint id PK
+        varchar provider
+        varchar provider_user_id
+        varchar username
+        varchar display_name
+        varchar avatar_hash
+        timestamptz last_login_at
+        timestamptz created_at
+        timestamptz updated_at
+        integer user_id FK
+        varchar role
+        smallint cohort
+        bigint course_id FK
+        boolean onboarding_done
+    }
 
+    %% ── 챗봇 ──
     chat_sessions {
-        uuid    id              PK
+        uuid id PK
         timestamptz created_at
         timestamptz last_active_at
+        uuid anon_key
+        varchar title
+        integer user_id FK
     }
-
     chat_messages {
-        int     id              PK
-        uuid    session_id      FK
-        enum    role                "user|assistant"
-        text    content
-        enum    question_type       "keyword_search|specific_search|goal_oriented|career_certification|level_based|out_of_scope"
+        bigint id PK
+        varchar role
+        text content
+        varchar question_type
         timestamptz created_at
+        uuid session_id FK
+        jsonb blocks
     }
-
     chat_recommendations {
-        int      id                 PK
-        int      message_id         FK
-        int      book_id            FK
-        float    similarity_score       "코사인 유사도"
-        smallint rank                   "1=최상위, 3 초과=더보기"
+        bigint id PK
+        float similarity_score
+        smallint rank
         timestamptz created_at
+        bigint book_id FK
+        bigint message_id FK
     }
 
-    %% ── 관계 ─────────────────────────────────────────────────
-
-    publishers      ||--o{ book_list            : "출판"
-    authors         ||--o{ book_list            : "집필"
-    book_list       ||--o{ book_list_categories : "분류"
-    categories      ||--o{ book_list_categories : "분류"
-    book_list       ||--o{ books               : "코드 등록"
-    book_list       ||--|| book_embeddings      : "임베딩"
-    book_list       ||--o{ kyobo_candidates    : "후보"
-    chat_sessions   ||--o{ chat_messages        : "포함"
-    chat_messages   ||--o{ chat_recommendations : "추천"
-    books           ||--o{ chat_recommendations : "추천됨"
+    %% ── 관계 ──
+    authors ||--o{ book_list : "저자"
+    publishers ||--o{ book_list : "출판사"
+    book_list ||--o{ books : "도서 코드"
+    book_list ||--o{ book_list_categories : ""
+    categories ||--o{ book_list_categories : ""
+    book_list ||--o| book_embeddings : "임베딩 1:1"
+    book_list ||--o{ kyobo_candidates : "교보 후보"
+    auth_user ||--o{ user_social_accounts : "Discord"
+    courses ||--o{ user_social_accounts : "교육과정"
+    auth_user ||--o{ chat_sessions : "로그인 소유자"
+    chat_sessions ||--o{ chat_messages : ""
+    chat_messages ||--o{ chat_recommendations : ""
+    books ||--o{ chat_recommendations : "추천 도서"
 ```
-
----
 
 ## 관계 요약
 
-```
-publishers  (1) ──── (N) book_list
-authors     (1) ──── (N) book_list   [ 대표 저자 단일 FK ]
-categories  (M) ──── (N) book_list   [ book_list_categories 경유 ]
-book_list   (1) ──── (N) books        [ 동일 책의 다수 코드 지원, 중복 수집 방지 ]
-book_list   (1) ──── (1) book_embeddings
-book_list   (1) ──── (N) kyobo_candidates  [ 교보문고 검색 후보 임시 저장 ]
-chat_sessions  (1) ── (N) chat_messages
-chat_messages  (1) ── (N) chat_recommendations
-books        (1) ──── (N) chat_recommendations
-```
-
----
-
-## 데이터 흐름
-
-```
-[CSV 초기 적재 (1회)]
-        │
-        ▼
-   load_books 커맨드
-     → publishers, authors upsert
-     → book_list 생성 (title + edition 분리, author_id, publisher_id)
-     → books 생성 (book_code D-NNN, book_list_id FK)
-        │
-        ▼
-   run_pipeline (BookList 단위)
-        │
-        ├──① 정보 수집 (교보문고 스크래핑)
-        │     검색 → 후보 선택 → 상세 페이지 ──► description, toc, thumbnail_url
-        │
-        ├──② LLM 난이도 분류 (NVIDIA NIM)
-        │     title + description ──► difficulty (입문/초급/중급/고급)
-        │     ※ 분류 결과는 미리보기 후 선택적으로 DB 반영
-        │
-        └──③ 임베딩 생성 (NVIDIA nv-embedqa-e5-v5)
-              title + description ──► VECTOR(1024) ──► book_embeddings upsert
-
-[별도 파이프라인]
-   출판 연도 추출:    title / description ──► publication_year
-   카테고리 분류:    title + description ──► LLM ──► book_list_categories (1~3개)
-   교보문고 후보 수집:  검색 결과 ──► kyobo_candidates ──► 수동 선택 후 book_list 갱신
-
-[사용자 챗봇 질문]
-        │
-        ▼
-   chat_sessions (신규 or 기존 UUID)
-        │
-        ▼
-   chat_messages (role=user)
-        │
-        ▼
-   FastAPI(LangChain) ──► 질문 분류(question_type)
-        │
-        ├── keyword_search       ──► ILIKE DB 검색 (LLM 없음)
-        ├── specific_search      ──► 벡터 검색 + specific_search_chain
-        ├── goal_oriented        ──► 벡터 검색 + goal_oriented_chain
-        ├── career_certification ──► 벡터 검색 + 후처리 필터 + career_certification_chain
-        ├── level_based          ──► 난이도 필터 벡터 검색 + level_based_chain
-        └── out_of_scope         ──► "IT·개발 도서 챗봇 안내" 반환 (DB 검색 없음)
-                │
-                ▼
-   pgvector 코사인 유사도 검색 ──► similarity_score ≥ threshold
-        │
-        ▼
-   chat_messages (role=assistant) + chat_recommendations (rank, score)
-        │
-        ▼
-   Django 응답 ──► LLM 텍스트 + 추천 카드 UI (rank ≤ 3 기본, 더보기)
-```
+| 관계 | 설명 |
+|---|---|
+| `book_list` 1 : N `books` | 같은 책의 여러 도서 코드(D-001…)를 하나의 도서 정보로 묶음 |
+| `book_list` N : M `categories` | `book_list_categories` (LLM 분류 1~3개) |
+| `book_list` 1 : 1 `book_embeddings` | 임베딩은 도서 정보 단위 (Django에서 CASCADE) |
+| `book_list` 1 : N `kyobo_candidates` | 교보문고 검색 후보 (선택·건너뜀 시 삭제) |
+| `auth_user` 1 : 1 `user_social_accounts` | Discord 계정 · 역할 · 교육과정 · 기수 |
+| `chat_sessions` → `auth_user` 또는 `anon_key` | 소유자 (로그인 / 비로그인 쿠키) |
+| `chat_messages` 1 : N `chat_recommendations` → `books` | 응답에서 추천한 도서 (도서 코드 단위, 대표 코드 1개) |

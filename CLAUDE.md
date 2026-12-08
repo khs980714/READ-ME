@@ -52,6 +52,11 @@ docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_block
 | `MODEL_SERVER_URL` | Django → FastAPI URL (`http://fastapi_server:8001`) |
 | `INTERNAL_API_TOKEN` | Django → FastAPI 내부 인증 (`X-Internal-Token`). 배포 시 필수 |
 | `CHAT_RATE_PER_MINUTE` / `CHAT_RATE_PER_DAY` | 챗봇 사용량 제한 (소유자 기준, IP는 3배) |
+| `CHAT_MAX_SESSIONS` / `CHAT_MODEL_TIMEOUT` / `CHAT_RATE_LIMIT` | 소유자당 세션 수(5) · Django→FastAPI 타임아웃 · FastAPI 소유자별 제한 |
+| `REDIS_URL` | Django 캐시·사용량 제한 카운터 (기본 `redis://redis:6379/0`, 장애 시 캐시 miss·제한 없음) |
+| `DISCORD_*` / `ADMIN_DISCORD_USERNAMES` / `JWT_*` | Discord 로그인 · 관리자 허용 목록 · JWT 쿠키 수명 |
+
+전체 목록·기본값은 `.env.example`, 설정 구역은 `config/settings.py` 머리말.
 
 ---
 
@@ -60,15 +65,16 @@ docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_block
 - **BookList / Book 분리**: 동일 책의 여러 도서 코드를 `BookList`(마스터)에 연결. 수정 시 `Book`이 아닌 `book_list`를 통해 접근.
 - **임베딩은 BookList 단위**: `book_embeddings`는 `book_list_id` FK. 동일 책 중복 임베딩 방지.
 - **질문 분류 유형**: `keyword_search` / `specific_search` / `goal_oriented` / `career_certification` / `level_based` / `book_detail` / `toc_lookup` / `compare` / `out_of_scope` (분석기 `chains/query_analyzer.py`)
-- **응답 = 블록 JSON**: LLM은 `book_list_id`만 고르고 도서 표시 값은 Django(`books.services.book_cards_payload`)가 채움. 양식 추가 시 `schemas/blocks.py` · `formats/registry.py` · `prompts/composer/formats/*.md` · `static/js/chatbot_blocks.js` 네 곳을 함께 수정 (설계: `workspace/1207_chatbot.md`)
-- **추천 카드**: 최대 3권 노출, 초과분은 "더보기" 모달. 모바일도 동일.
+- **응답 = 블록 JSON**: LLM은 `book_list_id`만 고르고 도서 표시 값은 Django(`books.services.book_cards_payload`)가 채움. 양식 추가 시 `schemas/blocks.py` · `formats/registry.py` · `prompts/composer/formats/*.md` · `static/js/chatbot_blocks.js` 네 곳을 함께 수정 (설계: `docs/chatbot-design.md`)
+- **도서 카드**: `book_cards`·`book_table`(키워드 검색)·`level_ladder`·`roadmap`(단계별)은 같은 가로 캐러셀 카드(`slideCard`)로 표시 (마우스 드래그·터치 스와이프·좌우 반투명 화살표). 카드 배지(highlight) 없음. 모바일도 동일.
 - **데이터 수집 파이프라인**: 교보문고 스크래핑 → LLM 난이도 분류 → 임베딩 생성. Naver API 미사용.
+- **도메인 상수 기준**: 난이도·카테고리·intent는 FastAPI `constants.py`, Django `BookList.Difficulty` · DB `categories` 테이블 · `ChatMessage.QuestionType`. 바꿀 때 양쪽을 함께 수정 (FastAPI 시작 시 카테고리 불일치 경고). 프런트 JS는 하드코딩하지 말고 `json_script`(`difficulty-order`)로 받음
 
 ---
 
 ## 코딩 컨벤션
 
-- 도서 비즈니스 로직 → `books/services.py`
+- 도서 비즈니스 로직 → `books/services/` 패키지 (kyobo·enrich·codes 등 하위 모듈, `from books.services import X`로 사용)
 - LangChain 체인 → `.src/fastapi_server/chains/` (라우터에는 체인 호출만)
 - DB 마이그레이션은 항상 리뷰 후 적용
 
