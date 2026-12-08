@@ -2,7 +2,7 @@
 python manage.py run_pipeline [--book-id <id>] [--all]
 
 특정 도서 또는 전체 도서에 대해 데이터 수집 파이프라인을 재실행합니다.
-(Naver API → 리뷰 스크래핑 → 난이도 분류 → 임베딩 생성)
+(교보문고 스크래핑 → LLM 난이도 분류 → 임베딩 생성)
 BookList 단위 중복 방지로 이미 수집된 데이터는 건너뜁니다.
 """
 
