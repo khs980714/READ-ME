@@ -185,6 +185,22 @@
     color: var(--text-muted);
   }
 
+  /* 인라인 style 대신 쓰는 클래스 */
+  .manage-flash {
+    margin-bottom: 16px; padding: 12px 16px; border-radius: 8px;
+    font-size: 0.9rem; font-weight: 600;
+  }
+  .manage-flash--success { background: #dcfce7; color: #16a34a; border: 1px solid #86efac; }
+  .manage-flash--error   { background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; }
+  .shrink-0 { flex-shrink: 0; }
+  .manage-table col.col-code    { width: 90px; }
+  .manage-table col.col-person  { width: 117px; }
+  .manage-table col.col-level   { width: 72px; }
+  .manage-table col.col-collect { width: 96px; }
+  .manage-table col.col-status  { width: 60px; }
+  .manage-table col.col-actions { width: 80px; }
+  .td-active { font-size: 0.78rem; font-weight: 600; color: #16a34a; }
+  .inline-form { display: contents; }
 </style>
 {% endblock %}
 
@@ -196,12 +212,7 @@
 <!-- 플래시 메시지 -->
 {% if messages %}
   {% for msg in messages %}
-  <div style="
-    margin-bottom:16px; padding:12px 16px; border-radius:8px;
-    background:{% if msg.tags == 'success' %}#dcfce7{% else %}#fee2e2{% endif %};
-    color:{% if msg.tags == 'success' %}#16a34a{% else %}#dc2626{% endif %};
-    border:1px solid {% if msg.tags == 'success' %}#86efac{% else %}#fca5a5{% endif %};
-    font-size:0.9rem; font-weight:600;">
+  <div class="manage-flash {% if msg.tags == 'success' %}manage-flash--success{% else %}manage-flash--error{% endif %}">
     {{ msg }}
   </div>
   {% endfor %}
@@ -216,9 +227,9 @@
       </svg>
       <input type="text" name="q" value="{{ query }}" placeholder="도서 코드, 도서명, 저자 검색">
     </div>
-    <button type="submit" class="btn-ghost" style="flex-shrink:0;">검색</button>
-    {% if query %}<a href="{% url 'books:manage' %}" class="btn-ghost" style="flex-shrink:0;">초기화</a>{% endif %}
-    <a href="{% url 'books:add' %}" class="btn-primary" style="flex-shrink:0;">
+    <button type="submit" class="btn-ghost shrink-0">검색</button>
+    {% if query %}<a href="{% url 'books:manage' %}" class="btn-ghost shrink-0">초기화</a>{% endif %}
+    <a href="{% url 'books:add' %}" class="btn-primary shrink-0">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
         <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
       </svg>
@@ -231,14 +242,14 @@
 <div class="manage-table-wrap">
   <table class="manage-table">
     <colgroup>
-      <col style="width:90px">   <!-- 코드 -->
+      <col class="col-code">      <!-- 코드 -->
       <col>                      <!-- 도서명 -->
-      <col style="width:117px">  <!-- 저자 -->
-      <col style="width:117px">  <!-- 출판사 -->
-      <col style="width:72px">   <!-- 난이도 -->
-      <col style="width:96px">   <!-- 수집 -->
-      <col style="width:60px">   <!-- 상태 -->
-      <col style="width:80px">   <!-- 작업 -->
+      <col class="col-person">    <!-- 저자 -->
+      <col class="col-person">    <!-- 출판사 -->
+      <col class="col-level">     <!-- 난이도 -->
+      <col class="col-collect">   <!-- 수집 -->
+      <col class="col-status">    <!-- 상태 -->
+      <col class="col-actions">   <!-- 작업 -->
     </colgroup>
     <thead>
       <tr>
@@ -279,7 +290,7 @@
         </td>
         <td>
           {% if book.is_active %}
-            <span style="font-size:0.78rem;font-weight:600;color:#16a34a;">활성</span>
+            <span class="td-active">활성</span>
           {% else %}
             <span class="td-inactive">비활성</span>
           {% endif %}
@@ -287,7 +298,7 @@
         <td>
           <div class="action-group">
             <a href="{% url 'books:edit' book.pk %}" class="btn-table-edit">수정</a>
-            <form method="post" action="{% url 'books:delete' book.pk %}" style="display:contents;"
+            <form method="post" action="{% url 'books:delete' book.pk %}" class="inline-form"
                   onsubmit="return confirm('도서 [{{ book.book_code }}] {{ book.title }}을(를) 삭제하시겠습니까?\n이 작업은 되돌릴 수 없습니다.')">
               {% csrf_token %}
               <button type="submit" class="btn-table-delete">삭제</button>

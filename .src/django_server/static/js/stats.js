@@ -6,8 +6,10 @@
     "#06B6D4","#10B981","#F97316","#EC4899","#84CC16",
     "#3B82F6","#A855F7","#E11D48","#0EA5E9","#D97706",
   ];
-  const DIFF_COLORS = { "입문":"#10B981","초급":"#3B82F6","중급":"#F59E0B","고급":"#EF4444" };
-  const DIFF_ORDER  = ["입문","초급","중급","고급"];
+  // 난이도 순서는 서버(BookList.Difficulty)가 내려줌 → 색은 순서(낮은 → 높은)대로 배정
+  const DIFF_ORDER  = JSON.parse(document.getElementById("difficulty-order").textContent);
+  const DIFF_PALETTE = ["#10B981","#3B82F6","#F59E0B","#EF4444"];
+  const DIFF_COLORS = Object.fromEntries(DIFF_ORDER.map((d, i) => [d, DIFF_PALETTE[i % DIFF_PALETTE.length]]));
 
   let mainChart = null;
   let diffChart = null;

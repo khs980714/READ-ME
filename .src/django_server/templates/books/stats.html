@@ -131,6 +131,7 @@
 {% endblock %}
 
 {% block extra_js %}
+{{ difficulties|json_script:"difficulty-order" }}
 <script>
   const STATS_API_URL       = "{% url 'books:stats_api' %}";
   const STATS_BOOKS_API_URL = "{% url 'books:stats_books_api' %}";
