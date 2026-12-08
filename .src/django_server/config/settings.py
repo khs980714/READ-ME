@@ -1,12 +1,32 @@
+"""Django 설정.
+
+환경 변수는 모두 여기서 읽습니다 (목록: 루트 .env.example, CLAUDE.md 환경 변수 표).
+구역: 보안·호스트 → 앱·미들웨어 → DB → 정적·미디어 파일 → 캐시 → JWT → 챗봇 → Discord → 외부 서비스
+"""
+
+import logging
+import os
+import socket
+import urllib.parse as urlparse
+import warnings
 from datetime import timedelta
 from pathlib import Path
-import os
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+
+def _env_list(name: str, default: str = "") -> list[str]:
+    """쉼표로 구분한 환경 변수 → 공백 제거한 목록 (빈 항목 제외)."""
+    return [v.strip() for v in os.getenv(name, default).split(",") if v.strip()]
+
+
+def _env_int(name: str, default: int) -> int:
+    return int(os.getenv(name, str(default)))
+
+
+# ── 보안 · 호스트 ─────────────────────────────────────────────
 _django_secret_env = os.getenv("DJANGO_SECRET_KEY", "")
 if not _django_secret_env:
-    import warnings
     warnings.warn(
         "DJANGO_SECRET_KEY 환경변수가 설정되지 않았습니다. "
         "개발용 기본값으로 폴백합니다. 프로덕션 환경에서는 반드시 설정하세요.",
@@ -15,27 +35,24 @@ if not _django_secret_env:
 SECRET_KEY = _django_secret_env or "dev-insecure-key-change-in-production"
 DEBUG = os.getenv("DJANGO_DEBUG", "True") == "True"
 
-_raw_hosts = os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1")
-ALLOWED_HOSTS = [h.strip() for h in _raw_hosts.split(",") if h.strip()]
+ALLOWED_HOSTS = _env_list("ALLOWED_HOSTS", "localhost,127.0.0.1")
 
 # Cloudflare Tunnel 등 리버스 프록시 뒤에서 실행 시 필요
 # (프록시가 TLS를 종단하고 내부로는 HTTP로 전달하므로, 이 설정이 없으면
 #  Django가 요청을 비보안(HTTP)으로 인식해 HTTPS Origin 기반 CSRF 검사가 실패한다)
-_raw_csrf_origins = os.getenv("CSRF_TRUSTED_ORIGINS", "")
-CSRF_TRUSTED_ORIGINS = [o.strip() for o in _raw_csrf_origins.split(",") if o.strip()]
+CSRF_TRUSTED_ORIGINS = _env_list("CSRF_TRUSTED_ORIGINS")
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 USE_X_FORWARDED_HOST = True
 
 # Docker 내부 IP 자동 허용 (헬스체크 등)
-import socket
 try:
     _container_ip = socket.gethostbyname(socket.gethostname())
     if _container_ip not in ALLOWED_HOSTS:
         ALLOWED_HOSTS.append(_container_ip)
 except socket.gaierror as exc:
-    import logging
     logging.getLogger(__name__).debug("컨테이너 IP 조회 실패 (무시됨): %s", exc)
 
+# ── 앱 · 미들웨어 · 템플릿 ─────────────────────────────────────
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -88,8 +105,6 @@ WSGI_APPLICATION = "config.wsgi.application"
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 
 if DATABASE_URL:
-    import urllib.parse as urlparse
-
     url = urlparse.urlparse(DATABASE_URL)
     DATABASES = {
         "default": {
@@ -185,7 +200,6 @@ CACHES = {
 # ── JWT ───────────────────────────────────────────────────────
 _jwt_secret_env = os.getenv("JWT_SECRET_KEY", "")
 if not _jwt_secret_env:
-    import warnings
     warnings.warn(
         "JWT_SECRET_KEY 환경변수가 설정되지 않았습니다. "
         "DJANGO_SECRET_KEY를 fallback으로 사용합니다. "
@@ -194,27 +208,23 @@ if not _jwt_secret_env:
     )
 JWT_SECRET_KEY = _jwt_secret_env or SECRET_KEY
 # Access token: 요청마다 검증, 짧게 유지
-JWT_ACCESS_TOKEN_LIFETIME = timedelta(
-    minutes=int(os.getenv("JWT_ACCESS_TOKEN_LIFETIME_MINUTES", "60"))
-)
+JWT_ACCESS_TOKEN_LIFETIME = timedelta(minutes=_env_int("JWT_ACCESS_TOKEN_LIFETIME_MINUTES", 60))
 # Refresh token: Access token 만료 시 재발급용, 길게 유지
-JWT_REFRESH_TOKEN_LIFETIME = timedelta(
-    days=int(os.getenv("JWT_REFRESH_TOKEN_LIFETIME_DAYS", "7"))
-)
+JWT_REFRESH_TOKEN_LIFETIME = timedelta(days=_env_int("JWT_REFRESH_TOKEN_LIFETIME_DAYS", 7))
 # 유휴 타임아웃(분): JS 측에서 이 시간 동안 활동 없으면 자동 로그아웃
-JWT_IDLE_TIMEOUT_MINUTES = int(os.getenv("JWT_IDLE_TIMEOUT_MINUTES", "30"))
+JWT_IDLE_TIMEOUT_MINUTES = _env_int("JWT_IDLE_TIMEOUT_MINUTES", 30)
 
 # ── AI 챗봇 채팅 보존 정책 ─────────────────────────────────────
-# workspace/chat-server-storage-db-design.md 5-5절 참고
-CHAT_MAX_SESSIONS = int(os.getenv("CHAT_MAX_SESSIONS", "5"))          # 소유자당 최대 세션 수
+# docs/accounts-chat.md §4 참고
+CHAT_MAX_SESSIONS = _env_int("CHAT_MAX_SESSIONS", 5)          # 소유자당 최대 세션 수
 CHAT_ANON_TTL = timedelta(hours=24)                                    # 비로그인: 마지막 대화 후 24시간
 CHAT_USER_TTL = timedelta(days=183)                                    # 로그인: 마지막 대화 후 약 6개월
 CHAT_MESSAGE_MAX_LENGTH = 2000                                         # 메시지 1건 최대 글자 수
 CHAT_ANON_COOKIE = "readme_anon"                                       # 비로그인 익명 키 쿠키
 # 챗봇 사용량 제한 — LLM 비용·남용 방지. 소유자(계정/익명 키)와 IP 각각에 적용
 # (익명 쿠키를 지워 가며 우회하는 경우를 IP 한도로 막음, IP 한도는 소유자 한도의 3배)
-CHAT_RATE_PER_MINUTE = int(os.getenv("CHAT_RATE_PER_MINUTE", "10"))
-CHAT_RATE_PER_DAY = int(os.getenv("CHAT_RATE_PER_DAY", "200"))
+CHAT_RATE_PER_MINUTE = _env_int("CHAT_RATE_PER_MINUTE", 10)
+CHAT_RATE_PER_DAY = _env_int("CHAT_RATE_PER_DAY", 200)
 
 # ── Discord OAuth2 (일반 사용자 로그인) ─────────────────────────
 # https://discord.com/developers/applications → OAuth2 에서 발급.
@@ -223,18 +233,10 @@ DISCORD_CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "")
 # 로그인 후 돌아올 주소. 쉼표로 여러 개 지정 가능 → 접속한 주소(host:port)와 같은 항목을 사용,
 # 맞는 항목이 없으면 첫 번째 항목. 각 주소는 Discord 앱의 Redirects 목록에도 똑같이 등록해야 합니다.
 #   예) DISCORD_REDIRECT_URI=http://localhost:8000/accounts/discord/callback/,http://192.168.0.161:8000/accounts/discord/callback/
-DISCORD_REDIRECT_URIS = [
-    u.strip() for u in os.getenv(
-        "DISCORD_REDIRECT_URI", "http://localhost:8000/accounts/discord/callback/"
-    ).split(",") if u.strip()
-]
+DISCORD_REDIRECT_URIS = _env_list("DISCORD_REDIRECT_URI", "http://localhost:8000/accounts/discord/callback/")
 # 관리자 로그인(/accounts/login/)을 할 수 있는 Discord username (쉼표 구분, 대소문자 무시).
 # 이 Discord 계정으로 로그인한 상태에서 관리자 계정 로그인까지 해야 관리자 권한이 생깁니다.
-ADMIN_DISCORD_USERNAMES = {
-    name.strip().lower()
-    for name in os.getenv("ADMIN_DISCORD_USERNAMES", "").split(",")
-    if name.strip()
-}
+ADMIN_DISCORD_USERNAMES = {name.lower() for name in _env_list("ADMIN_DISCORD_USERNAMES")}
 
 # ── External services ─────────────────────────────────────────
 MODEL_SERVER_URL = os.getenv("MODEL_SERVER_URL", "http://localhost:8001")
