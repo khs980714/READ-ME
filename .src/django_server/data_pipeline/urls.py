@@ -1,34 +1,37 @@
 from django.urls import path
-from . import views
+
+from . import views, views_kyobo
 
 app_name = "pipeline"
+
+
+def _job_urls(job: str, prefix: str, run_name: str, stream_name: str) -> list:
+    """작업 하나의 run/stream URL. URL 이름은 템플릿이 쓰는 기존 이름 그대로."""
+    return [
+        path(f"{prefix}run/", views.run_job, {"job": job}, name=run_name),
+        path(f"{prefix}stream/<str:job_id>/", views.job_stream, {"job": job}, name=stream_name),
+    ]
+
 
 urlpatterns = [
     path("", views.pipeline_page, name="index"),
     path("books-list/", views.books_list_api, name="books_list"),
-    path("run/", views.run_pipeline, name="run"),
-    path("collect/run/", views.run_collect_only, name="collect_run"),
-    path("collect/stream/<str:job_id>/", views.collect_stream, name="collect_stream"),
-    path("stream/<str:job_id>/", views.pipeline_stream, name="stream"),
     path("stop/<str:job_id>/", views.stop_job, name="stop"),
-    path("embed/run/", views.run_embed_missing, name="embed_run"),
-    path("embed/stream/<str:job_id>/", views.embed_stream, name="embed_stream"),
-    path("classify/run/", views.run_classify, name="classify_run"),
-    path("classify/stream/<str:job_id>/", views.classify_stream, name="classify_stream"),
+    *_job_urls("pipeline", "", "run", "stream"),
+    *_job_urls("collect", "collect/", "collect_run", "collect_stream"),
+    *_job_urls("embed", "embed/", "embed_run", "embed_stream"),
+    *_job_urls("classify", "classify/", "classify_run", "classify_stream"),
+    *_job_urls("year", "year/", "year_run", "year_stream"),
+    *_job_urls("category", "category/", "category_run", "category_stream"),
+    *_job_urls("kyobo", "kyobo/", "kyobo_run", "kyobo_stream"),
     path("classify/apply/", views.classify_apply, name="classify_apply"),
-    path("year/run/", views.run_extract_year, name="year_run"),
-    path("year/stream/<str:job_id>/", views.year_stream, name="year_stream"),
-    path("category/run/", views.run_classify_category, name="category_run"),
-    path("category/stream/<str:job_id>/", views.category_stream, name="category_stream"),
     path("category/apply/", views.category_apply, name="category_apply"),
-    path("candidates/search/", views.search_book_candidates, name="candidates_search"),
-    path("candidates/apply/", views.apply_book_candidate, name="candidates_apply"),
-    path("thumbnails/scan/", views.scan_thumbnails, name="thumbnails_scan"),
-    path("thumbnails/clean/", views.clean_thumbnails, name="thumbnails_clean"),
-    path("kyobo/run/", views.run_kyobo_pipeline, name="kyobo_run"),
-    path("kyobo/stream/<str:job_id>/", views.kyobo_pipeline_stream, name="kyobo_stream"),
-    path("kyobo/candidates/", views.get_kyobo_candidates, name="kyobo_candidates"),
-    path("kyobo/apply/", views.apply_kyobo_candidate, name="kyobo_apply"),
-    path("kyobo/dismiss/", views.dismiss_kyobo_candidates, name="kyobo_dismiss"),
-    path("kyobo/reset/", views.reset_kyobo_candidates, name="kyobo_reset"),
+    path("candidates/search/", views_kyobo.search_book_candidates, name="candidates_search"),
+    path("candidates/apply/", views_kyobo.apply_book_candidate, name="candidates_apply"),
+    path("thumbnails/scan/", views_kyobo.scan_thumbnails, name="thumbnails_scan"),
+    path("thumbnails/clean/", views_kyobo.clean_thumbnails, name="thumbnails_clean"),
+    path("kyobo/candidates/", views_kyobo.get_kyobo_candidates, name="kyobo_candidates"),
+    path("kyobo/apply/", views_kyobo.apply_kyobo_candidate, name="kyobo_apply"),
+    path("kyobo/dismiss/", views_kyobo.dismiss_kyobo_candidates, name="kyobo_dismiss"),
+    path("kyobo/reset/", views_kyobo.reset_kyobo_candidates, name="kyobo_reset"),
 ]

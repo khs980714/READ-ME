@@ -4,261 +4,7 @@
 {% block title %}데이터 관리 — READ:ME{% endblock %}
 
 {% block extra_css %}
-<style>
-  .stat-label { font-size: 0.82rem; color: var(--text-muted); margin-bottom: 6px; }
-  .stat-value { font-size: 1.8rem; font-weight: 800; color: var(--primary); }
-
-  .pipeline-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 28px;
-    box-shadow: var(--shadow-sm);
-    margin-bottom: 24px;
-  }
-  .pipeline-card h2 {
-    font-size: 1.05rem;
-    font-weight: 700;
-    margin-bottom: 6px;
-    padding-bottom: 12px;
-    border-bottom: 1px solid var(--border);
-  }
-  .card-desc {
-    font-size: 0.87rem;
-    color: var(--text-sub);
-    margin-bottom: 18px;
-    line-height: 1.6;
-  }
-
-  /* Progress */
-  .progress-wrap { margin-bottom: 16px; }
-  .progress-meta {
-    display: flex;
-    justify-content: space-between;
-    font-size: 0.82rem;
-    color: var(--text-sub);
-    margin-bottom: 8px;
-  }
-  .progress-bar-track {
-    height: 12px;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 99px;
-    overflow: hidden;
-  }
-  .progress-bar-fill {
-    height: 100%;
-    background: var(--primary);
-    border-radius: 99px;
-    transition: width .4s ease;
-    width: 0%;
-  }
-  .progress-current {
-    margin-top: 10px;
-    font-size: 0.84rem;
-    color: var(--text-sub);
-    min-height: 20px;
-  }
-  .progress-step {
-    margin-top: 4px;
-    font-size: 0.78rem;
-    color: var(--primary);
-    font-style: italic;
-    min-height: 18px;
-  }
-
-  /* Log */
-  .log-wrap {
-    margin-top: 20px;
-    max-height: 340px;
-    overflow-y: auto;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: #1e1e2e;
-    padding: 14px;
-    font-family: "Menlo", "Consolas", monospace;
-    font-size: 0.8rem;
-    line-height: 1.7;
-  }
-  .log-entry { display: flex; gap: 10px; align-items: flex-start; }
-  .log-icon { flex-shrink: 0; }
-  .log-entry.success .log-icon { color: #4ade80; }
-  .log-entry.error   .log-icon { color: #f87171; }
-  .log-entry.info    .log-icon { color: #94a3b8; }
-  .log-book-code { color: #c084fc; font-weight: 600; }
-  .log-title     { color: #e2e8f0; }
-  .log-error-msg { color: #f87171; font-size: 0.76rem; margin-top: 2px; }
-  .log-sub-msg   { color: #64748b; font-size: 0.76rem; }
-
-  /* Controls */
-  .pipeline-controls {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    margin-bottom: 20px;
-  }
-  .status-badge {
-    font-size: 0.8rem;
-    font-weight: 600;
-    padding: 4px 12px;
-    border-radius: 20px;
-    display: none;
-  }
-  .status-badge.running   { display: inline-flex; background: #fef3c7; color: #d97706; }
-  .status-badge.done      { display: inline-flex; background: #dcfce7; color: #16a34a; }
-  .status-badge.failed    { display: inline-flex; background: #fee2e2; color: #dc2626; }
-  .status-badge.cancelled { display: inline-flex; background: #f1f5f9; color: #64748b; }
-
-  .btn-danger {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 8px 16px; border-radius: var(--radius); font-size: 0.875rem;
-    font-weight: 600; cursor: pointer; border: none;
-    background: #fee2e2; color: #dc2626; transition: background .15s;
-  }
-  .btn-danger:hover { background: #fecaca; }
-  .btn-danger:disabled { opacity: .45; cursor: not-allowed; }
-
-  @media (max-width: 900px) {
-    .stat-row2 { grid-template-columns: repeat(3, 1fr); }
-  }
-  @media (max-width: 600px) {
-    .stat-row1 { grid-template-columns: 1fr; }
-    .stat-row2 { grid-template-columns: 1fr 1fr; }
-  }
-
-  /* ── 대시보드 두 줄 레이아웃 ── */
-  .stat-row1 {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 14px;
-    margin-bottom: 12px;
-  }
-  .stat-row2 {
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 14px;
-    margin-bottom: 28px;
-  }
-  .stat-card-primary {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 20px 24px;
-    box-shadow: var(--shadow-sm);
-  }
-  .stat-card-issue {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 16px 18px;
-    box-shadow: var(--shadow-sm);
-    cursor: pointer;
-    transition: border-color .15s, box-shadow .15s;
-    position: relative;
-  }
-  .stat-card-issue:hover {
-    border-color: var(--primary);
-    box-shadow: 0 0 0 3px var(--primary-light);
-  }
-  .stat-card-issue--plain { cursor: default; }
-  .stat-card-issue--plain:hover {
-    border-color: var(--border);
-    box-shadow: var(--shadow-sm);
-  }
-  .stat-card-clickable-hint {
-    position: absolute;
-    top: 8px; right: 10px;
-    font-size: 0.68rem;
-    color: var(--text-muted);
-    opacity: 0.7;
-  }
-
-  /* ── 팝오버 ── */
-  .stat-popover-overlay {
-    display: none;
-    position: fixed;
-    inset: 0;
-    background: rgba(0,0,0,.45);
-    z-index: 2000;
-    align-items: center;
-    justify-content: center;
-  }
-  .stat-popover-overlay.open { display: flex; }
-  .stat-popover {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    width: min(480px, 94vw);
-    max-height: 72vh;
-    display: flex;
-    flex-direction: column;
-    box-shadow: 0 16px 40px rgba(0,0,0,.2);
-  }
-  .stat-popover-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 20px;
-    border-bottom: 1px solid var(--border);
-    flex-shrink: 0;
-  }
-  .stat-popover-header h3 { font-size: 0.95rem; font-weight: 700; }
-  .stat-popover-count {
-    font-size: 0.8rem;
-    color: var(--text-muted);
-    margin-left: 8px;
-    font-weight: 400;
-  }
-  .stat-popover-close {
-    background: none; border: none; cursor: pointer;
-    color: var(--text-muted); padding: 4px;
-    display: flex; align-items: center;
-  }
-  .stat-popover-close:hover { color: var(--text); }
-  .stat-popover-body {
-    overflow-y: auto;
-    padding: 8px 0;
-    flex: 1;
-  }
-  .stat-popover-item {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 9px 20px;
-    text-decoration: none;
-    color: var(--text);
-    transition: background .12s;
-    border-bottom: 1px solid var(--border);
-  }
-  .stat-popover-item:last-child { border-bottom: none; }
-  .stat-popover-item:hover { background: var(--primary-light); color: var(--primary); }
-  .stat-popover-code {
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: var(--text-muted);
-    white-space: nowrap;
-    min-width: 70px;
-  }
-  .stat-popover-title {
-    font-size: 0.87rem;
-    font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .stat-popover-empty {
-    padding: 32px 20px;
-    text-align: center;
-    color: var(--text-muted);
-    font-size: 0.87rem;
-  }
-  .stat-popover-loading {
-    padding: 32px 20px;
-    text-align: center;
-    color: var(--text-muted);
-    font-size: 0.87rem;
-  }
-</style>
+<link rel="stylesheet" href="{% static 'css/pipeline.css' %}">
 {% endblock %}
 
 {% block content %}
@@ -287,26 +33,26 @@
   <div class="stat-card-issue" data-popover-type="uncollected" data-popover-title="미수집 도서">
     <span class="stat-card-clickable-hint">목록 보기 ↗</span>
     <p class="stat-label">미수집 도서</p>
-    <p class="stat-value" style="color:{% if pending %}#d97706{% else %}var(--primary){% endif %}">{{ pending }}</p>
+    <p class="stat-value{% if pending %} stat-value--warn{% endif %}">{{ pending }}</p>
   </div>
   <div class="stat-card-issue" data-popover-type="no_category" data-popover-title="카테고리 미분류">
     <span class="stat-card-clickable-hint">목록 보기 ↗</span>
     <p class="stat-label">카테고리 미분류</p>
-    <p class="stat-value" style="color:{% if missing_category %}#d97706{% else %}var(--primary){% endif %}">{{ missing_category }}</p>
+    <p class="stat-value{% if missing_category %} stat-value--warn{% endif %}">{{ missing_category }}</p>
   </div>
   <div class="stat-card-issue" data-popover-type="no_difficulty" data-popover-title="난이도 미분류">
     <span class="stat-card-clickable-hint">목록 보기 ↗</span>
     <p class="stat-label">난이도 미분류</p>
-    <p class="stat-value" style="color:{% if unclassified %}#d97706{% else %}var(--primary){% endif %}">{{ unclassified }}</p>
+    <p class="stat-value{% if unclassified %} stat-value--warn{% endif %}">{{ unclassified }}</p>
   </div>
   <div class="stat-card-issue" data-popover-type="no_embedding" data-popover-title="임베딩 누락">
     <span class="stat-card-clickable-hint">목록 보기 ↗</span>
     <p class="stat-label">임베딩 누락</p>
-    <p class="stat-value" style="color:{% if missing_embed %}#d97706{% else %}var(--primary){% endif %}">{{ missing_embed }}</p>
+    <p class="stat-value{% if missing_embed %} stat-value--warn{% endif %}">{{ missing_embed }}</p>
   </div>
   <div class="stat-card-issue stat-card-issue--plain">
     <p class="stat-label">연도 미등록</p>
-    <p class="stat-value" style="color:{% if missing_year %}#d97706{% else %}var(--primary){% endif %}">{{ missing_year }}</p>
+    <p class="stat-value{% if missing_year %} stat-value--warn{% endif %}">{{ missing_year }}</p>
   </div>
 </div>
 
@@ -347,7 +93,7 @@
       </svg>
       파이프라인 시작
     </button>
-    <button class="btn-danger" id="btnPipelineStop" style="display:none;">
+    <button class="btn-danger is-hidden" id="btnPipelineStop">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <rect x="3" y="3" width="18" height="18" rx="2"/>
       </svg>
@@ -356,7 +102,7 @@
     <span class="status-badge" id="pipelineStatus"></span>
   </div>
 
-  <div class="progress-wrap" id="pipelineProgressWrap" style="display:none;">
+  <div class="progress-wrap is-hidden" id="pipelineProgressWrap">
     <div class="progress-meta">
       <span id="pipelineProgressText">0 / 0</span>
       <span id="pipelineProgressPct">0%</span>
@@ -367,7 +113,7 @@
     <p class="progress-current" id="pipelineCurrent"></p>
     <p class="progress-step" id="pipelineStep"></p>
   </div>
-  <div class="log-wrap" id="pipelineLogWrap" style="display:none;">
+  <div class="log-wrap is-hidden" id="pipelineLogWrap">
     <div id="pipelineLog"></div>
   </div>
 </div>
@@ -390,7 +136,7 @@
       </svg>
       수집 시작
     </button>
-    <button class="btn-danger" id="btnCollectStop" style="display:none;">
+    <button class="btn-danger is-hidden" id="btnCollectStop">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <rect x="3" y="3" width="18" height="18" rx="2"/>
       </svg>
@@ -399,7 +145,7 @@
     <span class="status-badge" id="collectStatus"></span>
   </div>
 
-  <div class="progress-wrap" id="collectProgressWrap" style="display:none;">
+  <div class="progress-wrap is-hidden" id="collectProgressWrap">
     <div class="progress-meta">
       <span id="collectProgressText">0 / 0</span>
       <span id="collectProgressPct">0%</span>
@@ -409,7 +155,7 @@
     </div>
     <p class="progress-current" id="collectCurrent"></p>
   </div>
-  <div class="log-wrap" id="collectLogWrap" style="display:none;">
+  <div class="log-wrap is-hidden" id="collectLogWrap">
     <div id="collectLog"></div>
   </div>
 </div>
@@ -430,7 +176,7 @@
       </svg>
       카테고리 분류 시작
     </button>
-    <button class="btn-danger" id="btnCategoryStop" style="display:none;">
+    <button class="btn-danger is-hidden" id="btnCategoryStop">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <rect x="3" y="3" width="18" height="18" rx="2"/>
       </svg>
@@ -439,7 +185,7 @@
     <span class="status-badge" id="categoryStatus"></span>
   </div>
 
-  <div class="progress-wrap" id="categoryProgressWrap" style="display:none;">
+  <div class="progress-wrap is-hidden" id="categoryProgressWrap">
     <div class="progress-meta">
       <span id="categoryProgressText">0 / 0</span>
       <span id="categoryProgressPct">0%</span>
@@ -449,38 +195,38 @@
     </div>
     <p class="progress-current" id="categoryCurrent"></p>
   </div>
-  <div class="log-wrap" id="categoryLogWrap" style="display:none;">
+  <div class="log-wrap is-hidden" id="categoryLogWrap">
     <div id="categoryLog"></div>
   </div>
 
   <!-- 분류 결과 비교 테이블 -->
-  <div id="categoryPreviewWrap" style="display:none; margin-top:24px;">
-    <h3 style="font-size:0.95rem; font-weight:700; margin-bottom:4px; color:var(--text);">분류 결과 비교</h3>
-    <p style="font-size:0.84rem; color:var(--text-sub); margin-bottom:14px;">
+  <div id="categoryPreviewWrap" class="preview-wrap is-hidden">
+    <h3 class="preview-title">분류 결과 비교</h3>
+    <p class="preview-desc">
       체크된 항목만 적용됩니다. 제외할 항목은 체크를 해제하세요.
     </p>
-    <div style="overflow-x:auto; border:1px solid var(--border); border-radius:8px; margin-bottom:16px;">
-      <table id="categoryPreviewTable" style="width:100%; border-collapse:collapse; font-size:0.87rem;">
+    <div class="preview-table-wrap">
+      <table id="categoryPreviewTable" class="preview-table">
         <thead>
-          <tr style="background:var(--bg); border-bottom:2px solid var(--border);">
-            <th style="padding:10px 14px; text-align:center; width:44px;">
-              <input type="checkbox" id="categorySelectAll" checked style="accent-color:var(--primary); cursor:pointer;">
+          <tr>
+            <th class="col-check">
+              <input type="checkbox" id="categorySelectAll" checked>
             </th>
-            <th style="padding:10px 14px; text-align:left; font-weight:600;">제목</th>
-            <th style="padding:10px 14px; text-align:left; width:200px; font-weight:600;">기존 카테고리</th>
-            <th style="padding:10px 14px; text-align:left; width:220px; font-weight:600;">새로 분류된 카테고리</th>
+            <th>제목</th>
+            <th class="w-200">기존 카테고리</th>
+            <th class="w-220">새로 분류된 카테고리</th>
           </tr>
         </thead>
         <tbody id="categoryPreviewBody"></tbody>
       </table>
     </div>
-    <p id="categoryNoChanges" style="display:none; font-size:0.87rem; color:var(--text-muted); padding:8px 0;">
+    <p id="categoryNoChanges" class="preview-empty is-hidden">
       분류된 카테고리 항목이 없습니다.
     </p>
     <div class="pipeline-controls" id="categoryPreviewControls">
       <button class="btn-primary" id="btnCategoryApply">적용</button>
       <button class="btn-ghost" id="btnCategoryCancel">취소</button>
-      <span id="categoryApplyStatus" style="font-size:0.85rem; margin-left:6px;"></span>
+      <span id="categoryApplyStatus" class="apply-status"></span>
     </div>
   </div>
 </div>
@@ -501,7 +247,7 @@
       </svg>
       난이도 분류 시작
     </button>
-    <button class="btn-danger" id="btnClassifyStop" style="display:none;">
+    <button class="btn-danger is-hidden" id="btnClassifyStop">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <rect x="3" y="3" width="18" height="18" rx="2"/>
       </svg>
@@ -510,7 +256,7 @@
     <span class="status-badge" id="classifyStatus"></span>
   </div>
 
-  <div class="progress-wrap" id="classifyProgressWrap" style="display:none;">
+  <div class="progress-wrap is-hidden" id="classifyProgressWrap">
     <div class="progress-meta">
       <span id="classifyProgressText">0 / 0</span>
       <span id="classifyProgressPct">0%</span>
@@ -520,38 +266,38 @@
     </div>
     <p class="progress-current" id="classifyCurrent"></p>
   </div>
-  <div class="log-wrap" id="classifyLogWrap" style="display:none;">
+  <div class="log-wrap is-hidden" id="classifyLogWrap">
     <div id="classifyLog"></div>
   </div>
 
   <!-- 분류 결과 비교 테이블 -->
-  <div id="classifyPreviewWrap" style="display:none; margin-top:24px;">
-    <h3 style="font-size:0.95rem; font-weight:700; margin-bottom:4px; color:var(--text);">분류 결과 비교</h3>
-    <p style="font-size:0.84rem; color:var(--text-sub); margin-bottom:14px;">
+  <div id="classifyPreviewWrap" class="preview-wrap is-hidden">
+    <h3 class="preview-title">분류 결과 비교</h3>
+    <p class="preview-desc">
       체크된 항목만 적용됩니다. 제외할 항목은 체크를 해제하세요.
     </p>
-    <div style="overflow-x:auto; border:1px solid var(--border); border-radius:8px; margin-bottom:16px;">
-      <table id="classifyPreviewTable" style="width:100%; border-collapse:collapse; font-size:0.87rem;">
+    <div class="preview-table-wrap">
+      <table id="classifyPreviewTable" class="preview-table">
         <thead>
-          <tr style="background:var(--bg); border-bottom:2px solid var(--border);">
-            <th style="padding:10px 14px; text-align:center; width:44px;">
-              <input type="checkbox" id="classifySelectAll" checked style="accent-color:var(--primary); cursor:pointer;">
+          <tr>
+            <th class="col-check">
+              <input type="checkbox" id="classifySelectAll" checked>
             </th>
-            <th style="padding:10px 14px; text-align:left; font-weight:600;">제목</th>
-            <th style="padding:10px 14px; text-align:center; width:120px; font-weight:600;">기존 난이도</th>
-            <th style="padding:10px 14px; text-align:center; width:140px; font-weight:600;">새로 분류된 난이도</th>
+            <th>제목</th>
+            <th class="text-center w-120">기존 난이도</th>
+            <th class="text-center w-140">새로 분류된 난이도</th>
           </tr>
         </thead>
         <tbody id="classifyPreviewBody"></tbody>
       </table>
     </div>
-    <p id="classifyNoChanges" style="display:none; font-size:0.87rem; color:var(--text-muted); padding:8px 0;">
+    <p id="classifyNoChanges" class="preview-empty is-hidden">
       변경된 난이도 항목이 없습니다.
     </p>
     <div class="pipeline-controls" id="classifyPreviewControls">
       <button class="btn-primary" id="btnClassifyApply">적용</button>
       <button class="btn-ghost" id="btnClassifyCancel">취소</button>
-      <span id="classifyApplyStatus" style="font-size:0.85rem; margin-left:6px;"></span>
+      <span id="classifyApplyStatus" class="apply-status"></span>
     </div>
   </div>
 </div>
@@ -573,7 +319,7 @@
       </svg>
       임베딩 시작
     </button>
-    <button class="btn-danger" id="btnEmbedStop" style="display:none;">
+    <button class="btn-danger is-hidden" id="btnEmbedStop">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <rect x="3" y="3" width="18" height="18" rx="2"/>
       </svg>
@@ -582,7 +328,7 @@
     <span class="status-badge" id="embedStatus"></span>
   </div>
 
-  <div class="progress-wrap" id="embedProgressWrap" style="display:none;">
+  <div class="progress-wrap is-hidden" id="embedProgressWrap">
     <div class="progress-meta">
       <span id="embedProgressText">0 / 0</span>
       <span id="embedProgressPct">0%</span>
@@ -592,7 +338,7 @@
     </div>
     <p class="progress-current" id="embedCurrent"></p>
   </div>
-  <div class="log-wrap" id="embedLogWrap" style="display:none;">
+  <div class="log-wrap is-hidden" id="embedLogWrap">
     <div id="embedLog"></div>
   </div>
 </div>
@@ -639,7 +385,7 @@
       </svg>
       연도 추출 시작
     </button>
-    <button class="btn-danger" id="btnYearStop" style="display:none;">
+    <button class="btn-danger is-hidden" id="btnYearStop">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <rect x="3" y="3" width="18" height="18" rx="2"/>
       </svg>
@@ -648,7 +394,7 @@
     <span class="status-badge" id="yearStatus"></span>
   </div>
 
-  <div class="progress-wrap" id="yearProgressWrap" style="display:none;">
+  <div class="progress-wrap is-hidden" id="yearProgressWrap">
     <div class="progress-meta">
       <span id="yearProgressText">0 / 0</span>
       <span id="yearProgressPct">0%</span>
@@ -658,7 +404,7 @@
     </div>
     <p class="progress-current" id="yearCurrent"></p>
   </div>
-  <div class="log-wrap" id="yearLogWrap" style="display:none;">
+  <div class="log-wrap is-hidden" id="yearLogWrap">
     <div id="yearLog"></div>
   </div>
 </div>
@@ -689,7 +435,7 @@
     </button>
   </div>
 
-  <div id="kyoboCandidateWrap" style="display:none; margin-top:16px;">
+  <div id="kyoboCandidateWrap" class="kyobo-wrap is-hidden">
     <div id="kyoboCandidateList"></div>
   </div>
 </div>
@@ -709,7 +455,7 @@
       </svg>
       스캔
     </button>
-    <button class="btn-danger" id="btnThumbClean" style="display:none;">
+    <button class="btn-danger is-hidden" id="btnThumbClean">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/>
         <path d="M9 6V4h6v2"/>
@@ -719,1306 +465,60 @@
     <span class="status-badge" id="thumbStatus"></span>
   </div>
 
-  <div id="thumbResult" style="display:none; margin-top:16px;">
-    <div id="thumbSummary" style="font-size:0.88rem; color:var(--text-sub); margin-bottom:12px;"></div>
-    <div id="thumbFileList" class="log-wrap" style="max-height:200px;"></div>
+  <div id="thumbResult" class="thumb-result is-hidden">
+    <div id="thumbSummary" class="thumb-summary"></div>
+    <div id="thumbFileList" class="log-wrap thumb-file-list"></div>
   </div>
 </div>
 
 <!-- ── 도서 후보 선택 팝오버 ── -->
-<div id="candidateOverlay" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:1000; align-items:center; justify-content:center;">
-  <div style="background:var(--surface); border:1px solid var(--border); border-radius:12px; width:min(600px,94vw); max-height:80vh; display:flex; flex-direction:column; box-shadow:0 16px 40px rgba(0,0,0,.2);">
-    <div style="display:flex; align-items:center; justify-content:space-between; padding:18px 22px; border-bottom:1px solid var(--border);">
+<div id="candidateOverlay" class="cand-overlay is-hidden">
+  <div class="cand-modal">
+    <div class="cand-header">
       <div>
-        <p style="font-weight:700; font-size:1rem; margin-bottom:2px;">도서 선택</p>
-        <p id="candidateBookTitle" style="font-size:0.82rem; color:var(--text-muted);"></p>
+        <p class="cand-heading">도서 선택</p>
+        <p id="candidateBookTitle" class="cand-book-title"></p>
       </div>
-      <button id="btnCandidateClose" style="background:none; border:none; cursor:pointer; padding:4px; color:var(--text-muted);">
+      <button id="btnCandidateClose" class="cand-close" aria-label="닫기">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
         </svg>
       </button>
     </div>
-    <div id="candidateList" style="overflow-y:auto; padding:10px 0; flex:1;"></div>
-    <div id="candidateStatus" style="padding:10px 22px; font-size:0.82rem; color:var(--text-muted); border-top:1px solid var(--border); display:none;"></div>
+    <div id="candidateList" class="cand-list"></div>
+    <div id="candidateStatus" class="cand-status is-hidden"></div>
   </div>
 </div>
 
 {% endblock %}
 
 {% block extra_js %}
-<script>
-  const CSRF_TOKEN             = "{{ csrf_token }}";
-  const BOOKS_LIST_URL         = "{% url 'pipeline:books_list' %}";
-  const PIPELINE_RUN_URL       = "{% url 'pipeline:run' %}";
-  const PIPELINE_STREAM        = "{% url 'pipeline:stream' '00000000-0000-0000-0000-000000000000' %}".replace("00000000-0000-0000-0000-000000000000/", "");
-  const STOP_BASE              = "{% url 'pipeline:stop' '00000000-0000-0000-0000-000000000000' %}".replace("00000000-0000-0000-0000-000000000000/", "");
-  const EMBED_RUN_URL          = "{% url 'pipeline:embed_run' %}";
-  const EMBED_STREAM           = "{% url 'pipeline:embed_stream' '00000000-0000-0000-0000-000000000000' %}".replace("00000000-0000-0000-0000-000000000000/", "");
-  const CLASSIFY_RUN_URL       = "{% url 'pipeline:classify_run' %}";
-  const CLASSIFY_STREAM        = "{% url 'pipeline:classify_stream' '00000000-0000-0000-0000-000000000000' %}".replace("00000000-0000-0000-0000-000000000000/", "");
-  const CLASSIFY_APPLY_URL     = "{% url 'pipeline:classify_apply' %}";
-  const YEAR_RUN_URL           = "{% url 'pipeline:year_run' %}";
-  const YEAR_STREAM            = "{% url 'pipeline:year_stream' '00000000-0000-0000-0000-000000000000' %}".replace("00000000-0000-0000-0000-000000000000/", "");
-  const CANDIDATES_SEARCH_URL  = "{% url 'pipeline:candidates_search' %}";
-  const CANDIDATES_APPLY_URL   = "{% url 'pipeline:candidates_apply' %}";
-  const CATEGORY_RUN_URL       = "{% url 'pipeline:category_run' %}";
-  const CATEGORY_STREAM        = "{% url 'pipeline:category_stream' '00000000-0000-0000-0000-000000000000' %}".replace("00000000-0000-0000-0000-000000000000/", "");
-  const CATEGORY_APPLY_URL     = "{% url 'pipeline:category_apply' %}";
-  const COLLECT_RUN_URL        = "{% url 'pipeline:collect_run' %}";
-  const COLLECT_STREAM         = "{% url 'pipeline:collect_stream' '00000000-0000-0000-0000-000000000000' %}".replace("00000000-0000-0000-0000-000000000000/", "");
-  const SYNC_THUMBNAILS_URL    = "{% url 'books:sync_thumbnails' %}";
-  const THUMB_SCAN_URL         = "{% url 'pipeline:thumbnails_scan' %}";
-  const THUMB_CLEAN_URL        = "{% url 'pipeline:thumbnails_clean' %}";
-  const KYOBO_RUN_URL          = "{% url 'pipeline:kyobo_run' %}";
-  const KYOBO_STREAM           = "{% url 'pipeline:kyobo_stream' '00000000-0000-0000-0000-000000000000' %}".replace("00000000-0000-0000-0000-000000000000/", "");
-  const KYOBO_CANDIDATES_URL   = "{% url 'pipeline:kyobo_candidates' %}";
-  const KYOBO_APPLY_URL        = "{% url 'pipeline:kyobo_apply' %}";
-  const KYOBO_DISMISS_URL      = "{% url 'pipeline:kyobo_dismiss' %}";
-  const KYOBO_RESET_URL        = "{% url 'pipeline:kyobo_reset' %}";
-
-  // ── 공통 로그 렌더러 ─────────────────────────────────────────
-  function appendLog(container, type, opts = {}) {
-    const { bookCode, title, errorMsg, subMsgs, difficulty, year, categories,
-            bookListId, candidates } = opts;
-    const entry = document.createElement("div");
-    entry.className = `log-entry ${type}`;
-
-    const icon = document.createElement("span");
-    icon.className = "log-icon";
-    icon.textContent = type === "success" ? "✓" : type === "error" ? "✗" : "·";
-
-    const body = document.createElement("div");
-
-    if (bookCode || title) {
-      const main = document.createElement("div");
-      if (bookCode) {
-        const s = document.createElement("span");
-        s.className = "log-book-code";
-        s.textContent = `[${bookCode}] `;
-        main.appendChild(s);
-      }
-      if (title) {
-        const s = document.createElement("span");
-        s.className = "log-title";
-        s.textContent = title;
-        main.appendChild(s);
-      }
-      if (difficulty) {
-        const d = document.createElement("span");
-        d.className = "log-sub-msg";
-        d.style.marginLeft = "8px";
-        d.textContent = `→ ${difficulty}`;
-        main.appendChild(d);
-      }
-      if (year) {
-        const d = document.createElement("span");
-        d.className = "log-sub-msg";
-        d.style.marginLeft = "8px";
-        d.textContent = `→ ${year}`;
-        main.appendChild(d);
-      }
-      if (categories && categories.length) {
-        const d = document.createElement("span");
-        d.className = "log-sub-msg";
-        d.style.marginLeft = "8px";
-        d.textContent = `→ ${categories.join(", ")}`;
-        main.appendChild(d);
-      }
-      body.appendChild(main);
-    } else if (errorMsg) {
-      const m = document.createElement("div");
-      m.className = "log-title";
-      m.textContent = errorMsg;
-      body.appendChild(m);
-    }
-
-    if (errorMsg && (bookCode || title)) {
-      const e = document.createElement("div");
-      e.className = "log-error-msg";
-      e.textContent = "→ " + errorMsg;
-      body.appendChild(e);
-    }
-
-    (subMsgs || []).forEach(m => {
-      const s = document.createElement("div");
-      s.className = "log-sub-msg";
-      s.textContent = "  " + m;
-      body.appendChild(s);
-    });
-
-    // 후보 도서 선택 버튼
-    if (candidates && candidates.length > 1 && bookListId) {
-      const btn = document.createElement("button");
-      btn.className = "btn-ghost";
-      btn.style.cssText = "margin-top:6px; font-size:0.78rem; padding:3px 10px;";
-      btn.textContent = `도서 선택 (${candidates.length}건)`;
-      btn.addEventListener("click", () => openCandidateModal(bookListId, title, candidates));
-      body.appendChild(btn);
-    }
-
-    entry.appendChild(icon);
-    entry.appendChild(body);
-    container.appendChild(entry);
-    container.scrollTop = container.scrollHeight;
-  }
-
-  // ── 후보 도서 팝오버 ─────────────────────────────────────────
-  const overlay   = document.getElementById("candidateOverlay");
-  const candList  = document.getElementById("candidateList");
-  const candTitle = document.getElementById("candidateBookTitle");
-  const candStatus = document.getElementById("candidateStatus");
-  document.getElementById("btnCandidateClose").addEventListener("click", () => {
-    overlay.style.display = "none";
-  });
-  overlay.addEventListener("click", e => {
-    if (e.target === overlay) overlay.style.display = "none";
-  });
-
-  function openCandidateModal(bookListId, title, candidates) {
-    candTitle.textContent = title || "";
-    candStatus.style.display = "none";
-    candStatus.textContent = "";
-    candList.innerHTML = "";
-
-    candidates.forEach(c => {
-      const item = document.createElement("div");
-      item.style.cssText = "display:flex; gap:14px; align-items:center; padding:12px 22px; border-bottom:1px solid var(--border); cursor:pointer; transition:background .15s;";
-      item.addEventListener("mouseenter", () => item.style.background = "var(--bg)");
-      item.addEventListener("mouseleave", () => item.style.background = "");
-
-      const info = document.createElement("div");
-      info.style.flex = "1";
-      info.innerHTML = `
-        <div style="font-weight:600; font-size:0.9rem; margin-bottom:3px;">
-          ${escHtml(c.title)}
-          ${c.edition_info ? `<span style="margin-left:6px; font-size:0.75rem; background:#e0e7ff; color:#4338ca; border-radius:4px; padding:1px 6px;">${escHtml(c.edition_info)}</span>` : ""}
-        </div>
-        <div style="font-size:0.8rem; color:var(--text-muted);">${escHtml(c.subtitle)}</div>
-      `;
-
-      const selectBtn = document.createElement("button");
-      selectBtn.className = "btn-primary";
-      selectBtn.style.cssText = "font-size:0.8rem; padding:5px 12px; flex-shrink:0;";
-      selectBtn.textContent = "선택";
-      selectBtn.addEventListener("click", async () => {
-        selectBtn.disabled = true;
-        selectBtn.textContent = "적용 중...";
-        candStatus.style.display = "block";
-        candStatus.textContent = "도서 정보를 가져오는 중...";
-        try {
-          const res = await fetch(CANDIDATES_APPLY_URL, {
-            method: "POST",
-            headers: { "X-CSRFToken": CSRF_TOKEN, "Content-Type": "application/json" },
-            body: JSON.stringify({ book_list_id: bookListId, href: c.href }),
-          });
-          const data = await res.json();
-          if (data.ok) {
-            candStatus.style.color = "#16a34a";
-            candStatus.textContent = `✓ 적용 완료 — 갱신된 항목: ${(data.updated_fields || []).join(", ") || "없음"}`;
-            selectBtn.textContent = "완료";
-          } else {
-            candStatus.style.color = "#dc2626";
-            candStatus.textContent = `✗ 오류: ${data.error || "알 수 없는 오류"}`;
-            selectBtn.disabled = false;
-            selectBtn.textContent = "선택";
-          }
-        } catch (e) {
-          candStatus.style.color = "#dc2626";
-          candStatus.textContent = "서버 연결 실패";
-          selectBtn.disabled = false;
-          selectBtn.textContent = "선택";
-        }
-      });
-
-      item.appendChild(info);
-      item.appendChild(selectBtn);
-      candList.appendChild(item);
-    });
-
-    overlay.style.display = "flex";
-  }
-
-  // ── 교보문고 후보 선택 카드 ───────────────────────────────────
-  (function () {
-    const btnLoad   = document.getElementById("btnKyoboLoad");
-    const btnReset  = document.getElementById("btnKyoboReset");
-    const wrap      = document.getElementById("kyoboCandidateWrap");
-    const listEl    = document.getElementById("kyoboCandidateList");
-    const countEl   = document.getElementById("kyoboPendingCount");
-
-    btnLoad.addEventListener("click", loadCandidates);
-
-    btnReset.addEventListener("click", async () => {
-      const cur = parseInt(countEl.textContent || "0");
-      if (!confirm(`수집된 교보문고 후보 전체(${cur}건)를 초기화합니다.\n다음 파이프라인 실행 시 처음부터 다시 수집합니다.\n계속하겠습니까?`)) return;
-      btnReset.disabled = true;
-      try {
-        const res  = await fetch(KYOBO_RESET_URL, {
-          method: "POST",
-          headers: { "X-CSRFToken": CSRF_TOKEN },
-        });
-        const data = await res.json();
-        if (data.ok) {
-          countEl.textContent = "0";
-          listEl.innerHTML = '<p style="font-size:0.88rem; color:var(--text-muted); padding:12px 0;">초기화 완료. 대기 중인 후보가 없습니다.</p>';
-          wrap.style.display = "block";
-        } else {
-          alert("초기화 실패: " + (data.error || "알 수 없는 오류"));
-        }
-      } catch (e) {
-        alert("서버 연결 실패: " + e.message);
-      } finally {
-        btnReset.disabled = false;
-      }
-    });
-
-    async function loadCandidates() {
-      btnLoad.disabled = true;
-      btnLoad.textContent = "불러오는 중...";
-      try {
-        const res  = await fetch(KYOBO_CANDIDATES_URL);
-        const data = await res.json();
-        renderGroups(data.groups || []);
-        wrap.style.display = "block";
-      } catch (e) {
-        alert("후보 목록 로드 실패: " + e.message);
-      } finally {
-        btnLoad.disabled = false;
-        btnLoad.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><polyline points="23 20 23 14 17 14"/><path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"/></svg> 후보 목록 불러오기`;
-      }
-    }
-
-    function renderGroups(groups) {
-      listEl.innerHTML = "";
-      if (!groups.length) {
-        listEl.innerHTML = '<p style="font-size:0.88rem; color:var(--text-muted); padding:12px 0;">대기 중인 후보가 없습니다.</p>';
-        countEl.textContent = "0";
-        return;
-      }
-      countEl.textContent = groups.length;
-      groups.forEach(g => listEl.appendChild(buildGroupEl(g)));
-    }
-
-    function buildGroupEl(g) {
-      const wrap = document.createElement("div");
-      wrap.dataset.bookListId = g.book_list_id;
-      wrap.style.cssText = "border:1px solid var(--border); border-radius:8px; margin-bottom:14px; overflow:hidden;";
-
-      // 헤더
-      const header = document.createElement("div");
-      header.style.cssText = "display:flex; align-items:center; justify-content:space-between; padding:12px 16px; background:var(--bg); border-bottom:1px solid var(--border);";
-      header.innerHTML = `
-        <div>
-          <span style="font-weight:700; font-size:0.92rem;">${escHtml(g.book_title)}</span>
-          <span style="font-size:0.78rem; color:var(--text-muted); margin-left:8px;">${g.book_codes.map(c => escHtml(c)).join(", ")}</span>
-        </div>`;
-      const dismissBtn = document.createElement("button");
-      dismissBtn.className = "btn-ghost";
-      dismissBtn.style.cssText = "font-size:0.78rem; padding:3px 10px; color:var(--text-muted);";
-      dismissBtn.textContent = "건너뜀";
-      dismissBtn.addEventListener("click", () => dismiss(g.book_list_id, wrap));
-      header.appendChild(dismissBtn);
-      wrap.appendChild(header);
-
-      // 후보 목록
-      g.candidates.forEach(c => {
-        const row = document.createElement("div");
-        row.style.cssText = "display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--border); font-size:0.88rem;";
-        row.innerHTML = `
-          <div style="flex:1;">
-            <a href="${escHtml(c.href)}" target="_blank" rel="noopener noreferrer" style="font-weight:600; color:inherit; text-decoration:none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${escHtml(c.title)}</a>
-            ${c.subtitle    ? `<span style="color:var(--text-muted); margin-left:6px;">${escHtml(c.subtitle)}</span>` : ""}
-            ${c.edition_info ? `<span style="margin-left:6px; font-size:0.78rem; background:#e0e7ff; color:#4338ca; border-radius:4px; padding:1px 6px;">${escHtml(c.edition_info)}</span>` : ""}
-          </div>`;
-        const selectBtn = document.createElement("button");
-        selectBtn.className = "btn-primary";
-        selectBtn.style.cssText = "font-size:0.78rem; padding:4px 12px; flex-shrink:0;";
-        selectBtn.textContent = "선택";
-        selectBtn.addEventListener("click", () => apply(g.book_list_id, c.href, c.title, wrap, selectBtn));
-        row.appendChild(selectBtn);
-        wrap.appendChild(row);
-      });
-
-      // 결과 메시지 영역
-      const msg = document.createElement("div");
-      msg.className = "group-msg";
-      msg.style.cssText = "padding:8px 16px; font-size:0.82rem; display:none;";
-      wrap.appendChild(msg);
-
-      return wrap;
-    }
-
-    async function apply(bookListId, href, title, groupEl, btn) {
-      if (!confirm(`"${title}" 으로 DB를 덮어쓰겠습니까?\n상세 페이지에서 썸네일·저자·출판사·설명·목차를 수집합니다.`)) return;
-      btn.disabled = true;
-      btn.textContent = "수집 중...";
-      const msg = groupEl.querySelector(".group-msg");
-      msg.style.display = "block";
-      msg.style.color = "var(--text-muted)";
-      msg.textContent = "교보문고 상세 페이지 수집 중...";
-      try {
-        const res  = await fetch(KYOBO_APPLY_URL, {
-          method: "POST",
-          headers: { "X-CSRFToken": CSRF_TOKEN, "Content-Type": "application/json" },
-          body: JSON.stringify({ book_list_id: bookListId, href }),
-        });
-        const data = await res.json();
-        if (data.ok) {
-          msg.style.color = "#16a34a";
-          msg.textContent = `✓ 적용 완료 — ${(data.updated_fields || []).join(", ")}`;
-          countEl.textContent = Math.max(0, parseInt(countEl.textContent || "0") - 1);
-          setTimeout(() => groupEl.remove(), 1800);
-        } else {
-          msg.style.color = "#dc2626";
-          msg.textContent = "✗ 오류: " + (data.error || "알 수 없는 오류");
-          btn.disabled = false;
-          btn.textContent = "선택";
-        }
-      } catch (e) {
-        msg.style.color = "#dc2626";
-        msg.textContent = "서버 연결 실패";
-        btn.disabled = false;
-        btn.textContent = "선택";
-      }
-    }
-
-    async function dismiss(bookListId, groupEl) {
-      try {
-        await fetch(KYOBO_DISMISS_URL, {
-          method: "POST",
-          headers: { "X-CSRFToken": CSRF_TOKEN, "Content-Type": "application/json" },
-          body: JSON.stringify({ book_list_id: bookListId }),
-        });
-        countEl.textContent = Math.max(0, parseInt(countEl.textContent || "0") - 1);
-        groupEl.remove();
-      } catch (e) {
-        alert("건너뜀 처리 실패: " + e.message);
-      }
-    }
-  })();
-
-  // ── 미사용 썸네일 정리 ─────────────────────────────────────
-  (function () {
-    const btnScan    = document.getElementById("btnThumbScan");
-    const btnClean   = document.getElementById("btnThumbClean");
-    const statusBadge = document.getElementById("thumbStatus");
-    const resultWrap = document.getElementById("thumbResult");
-    const summary    = document.getElementById("thumbSummary");
-    const fileList   = document.getElementById("thumbFileList");
-
-    let scannedFiles = [];
-
-    function setStatus(state) {
-      statusBadge.className = "status-badge " + state;
-      const labels = { running: "스캔 중...", done: "완료", failed: "오류 발생" };
-      statusBadge.textContent = labels[state] || "";
-    }
-
-    btnScan.addEventListener("click", async () => {
-      btnScan.disabled = true;
-      btnClean.style.display = "none";
-      resultWrap.style.display = "none";
-      fileList.innerHTML = "";
-      setStatus("running");
-
-      try {
-        const res  = await fetch(THUMB_SCAN_URL);
-        const data = await res.json();
-        scannedFiles = data.files || [];
-        const count  = data.count || 0;
-
-        setStatus("done");
-        resultWrap.style.display = "block";
-
-        if (count === 0) {
-          summary.textContent = "미사용 파일이 없습니다.";
-          btnClean.style.display = "none";
-        } else {
-          summary.innerHTML = `미사용 파일 <strong>${count}개</strong>가 발견되었습니다.`;
-          btnClean.style.display = "inline-flex";
-          scannedFiles.forEach(p => {
-            const row = document.createElement("div");
-            row.className = "log-entry info";
-            row.innerHTML = `<span class="log-icon">·</span><span class="log-sub-msg">${escHtml(p)}</span>`;
-            fileList.appendChild(row);
-          });
-        }
-      } catch (e) {
-        setStatus("failed");
-        summary.textContent = "스캔 실패: " + e.message;
-        resultWrap.style.display = "block";
-      } finally {
-        btnScan.disabled = false;
-      }
-    });
-
-    btnClean.addEventListener("click", async () => {
-      if (!scannedFiles.length) return;
-      if (!confirm(`미사용 썸네일 ${scannedFiles.length}개를 삭제합니다.\n이 작업은 되돌릴 수 없습니다.`)) return;
-
-      btnClean.disabled = true;
-      btnScan.disabled  = true;
-      setStatus("running");
-      statusBadge.textContent = "삭제 중...";
-
-      try {
-        const res  = await fetch(THUMB_CLEAN_URL, {
-          method: "POST",
-          headers: { "X-CSRFToken": CSRF_TOKEN },
-        });
-        const data = await res.json();
-
-        setStatus("done");
-        scannedFiles = [];
-        btnClean.style.display = "none";
-        fileList.innerHTML = "";
-
-        let msg = `${data.deleted}개 삭제 완료.`;
-        if (data.failed) msg += ` (실패 ${data.failed}개)`;
-        summary.innerHTML = msg;
-
-        (data.files || []).forEach(f => {
-          const row = document.createElement("div");
-          row.className = "log-entry success";
-          row.innerHTML = `<span class="log-icon">✓</span><span class="log-title">${escHtml(f)}</span>`;
-          fileList.appendChild(row);
-        });
-      } catch (e) {
-        setStatus("failed");
-        summary.textContent = "삭제 실패: " + e.message;
-      } finally {
-        btnClean.disabled = false;
-        btnScan.disabled  = false;
-      }
-    });
-  })();
-
-  function escHtml(str) {
-    return String(str || "")
-      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  }
-
-  // ── 공통 진행바 업데이트 ─────────────────────────────────────
-  function setProgress(bar, text, pct, done, total) {
-    const p = total > 0 ? Math.round((done / total) * 100) : 0;
-    bar.style.width = p + "%";
-    text.textContent = `${done} / ${total}`;
-    pct.textContent = p + "%";
-  }
-
-  function setStatus(badge, state) {
-    badge.className = "status-badge " + state;
-    const labels = { running: "실행 중...", done: "완료", failed: "오류 발생", cancelled: "중단됨" };
-    badge.textContent = labels[state] || "";
-  }
-
-  // ── SSE 스트림 핸들러 팩토리 ─────────────────────────────────
-  function createStreamHandler({ runUrl, streamBase, btn, stopBtn, statusBadge,
-                                  progressWrap, progressBar, progressText, progressPct,
-                                  currentEl, stepEl, logWrap, logContainer,
-                                  startLabel, extraBody }) {
-    let es = null;
-    let currentJobId = null;
-
-    function setRunning(running) {
-      btn.disabled = running;
-      if (stopBtn) stopBtn.style.display = running ? "inline-flex" : "none";
-    }
-
-    async function doRun(force = false) {
-      setRunning(true);
-      logContainer.innerHTML = "";
-      progressWrap.style.display = "block";
-      logWrap.style.display = "block";
-      setProgress(progressBar, progressText, progressPct, 0, 0);
-      currentEl.textContent = `${startLabel} 시작 중...`;
-      setStatus(statusBadge, "running");
-
-      const effectiveRunUrl = typeof runUrl === "function" ? runUrl() : runUrl;
-      const effectiveStreamBase = typeof streamBase === "function" ? streamBase() : streamBase;
-      try {
-        const res = await fetch(effectiveRunUrl, {
-          method: "POST",
-          headers: { "X-CSRFToken": CSRF_TOKEN, "Content-Type": "application/json" },
-          body: JSON.stringify(Object.assign({}, typeof extraBody === "function" ? extraBody() : (extraBody || {}), force ? { force: true } : {})),
-        });
-        const data = await res.json();
-        if (res.status === 409) {
-          setRunning(false);
-          statusBadge.className = "status-badge";
-          if (confirm(`진행 중인 ${startLabel} 작업이 있습니다.\n다시 작업을 진행하겠습니까?`)) {
-            doRun(true);
-          }
-          return;
-        }
-        if (!res.ok) {
-          appendLog(logContainer, "error", { errorMsg: data.error || "알 수 없는 오류" });
-          setStatus(statusBadge, "failed");
-          setRunning(false);
-          return;
-        }
-        startStream(data.job_id, effectiveStreamBase);
-      } catch (e) {
-        appendLog(logContainer, "error", { errorMsg: "서버 연결 실패: " + e.message });
-        setStatus(statusBadge, "failed");
-        setRunning(false);
-      }
-    }
-
-    btn.addEventListener("click", () => { if (!btn.disabled) doRun(); });
-
-    if (stopBtn) {
-      stopBtn.addEventListener("click", async () => {
-        if (!currentJobId) return;
-        stopBtn.disabled = true;
-        try {
-          await fetch(STOP_BASE + currentJobId + "/", {
-            method: "POST",
-            headers: { "X-CSRFToken": CSRF_TOKEN },
-          });
-        } catch (_) {}
-        stopBtn.disabled = false;
-      });
-    }
-
-    function startStream(jobId, resolvedStreamBase) {
-      currentJobId = jobId;
-      if (es) es.close();
-      let isDone = false;
-      es = new EventSource(resolvedStreamBase + jobId + "/");
-
-      es.onmessage = (e) => {
-        const ev = JSON.parse(e.data);
-
-        if (ev.type === "start") {
-          const skippedMsg = ev.skipped ? ` (${ev.skipped}권 이미 수집됨, 건너뜀)` : "";
-          appendLog(logContainer, "info", { errorMsg: `총 ${ev.total}권 처리 시작${skippedMsg}` });
-
-        } else if (ev.type === "step") {
-          if (stepEl) stepEl.textContent = ev.step || "";
-
-        } else if (ev.type === "progress") {
-          setProgress(progressBar, progressText, progressPct, ev.done, ev.total);
-          currentEl.textContent = ev.current ? `처리 중: ${ev.current}` : "";
-          if (stepEl) stepEl.textContent = "";
-
-        } else if (ev.type === "log") {
-          if (ev.status === "success") {
-            appendLog(logContainer, "success", {
-              bookCode: ev.book_code, title: ev.title,
-              subMsgs: ev.messages, difficulty: ev.difficulty,
-              year: ev.year, categories: ev.categories,
-            });
-          } else {
-            appendLog(logContainer, "error", {
-              bookCode: ev.book_code, title: ev.title,
-              errorMsg: ev.error, subMsgs: ev.messages
-            });
-          }
-
-        } else if (ev.type === "candidates") {
-          appendLog(logContainer, "info", {
-            title: ev.title,
-            bookListId: ev.book_list_id, candidates: ev.candidates,
-          });
-
-        } else if (ev.type === "cancelled") {
-          isDone = true;
-          currentEl.textContent = "";
-          if (stepEl) stepEl.textContent = "";
-          appendLog(logContainer, "info", {
-            errorMsg: `중단됨 — ${ev.done}건 처리됨 (전체 ${ev.total}건 중)`
-          });
-          setStatus(statusBadge, "cancelled");
-          es.close();
-          setRunning(false);
-          currentJobId = null;
-
-        } else if (ev.type === "complete") {
-          isDone = true;
-          setProgress(progressBar, progressText, progressPct, ev.total, ev.total);
-          currentEl.textContent = "";
-          if (stepEl) stepEl.textContent = "";
-          appendLog(logContainer, "info", {
-            errorMsg: `완료 — 성공: ${ev.done}건, 오류: ${ev.errors}건, 합계: ${ev.total}건`
-          });
-          setStatus(statusBadge, ev.errors > 0 ? "failed" : "done");
-          es.close();
-          setRunning(false);
-          currentJobId = null;
-
-        } else if (ev.type === "fatal") {
-          isDone = true;
-          appendLog(logContainer, "error", { errorMsg: "치명적 오류: " + ev.error });
-          setStatus(statusBadge, "failed");
-          es.close();
-          setRunning(false);
-          currentJobId = null;
-        }
-      };
-
-      es.onerror = () => {
-        if (isDone) return;
-        appendLog(logContainer, "error", { errorMsg: "스트림 연결이 끊겼습니다." });
-        setStatus(statusBadge, "failed");
-        es.close();
-        setRunning(false);
-        currentJobId = null;
-      };
-    }
-  }
-
-  // ── 파이프라인 섹션 ──────────────────────────────────────────
-  createStreamHandler({
-    runUrl:       PIPELINE_RUN_URL,
-    streamBase:   PIPELINE_STREAM,
-    btn:          document.getElementById("btnPipeline"),
-    stopBtn:      document.getElementById("btnPipelineStop"),
-    statusBadge:  document.getElementById("pipelineStatus"),
-    progressWrap: document.getElementById("pipelineProgressWrap"),
-    progressBar:  document.getElementById("pipelineProgressBar"),
-    progressText: document.getElementById("pipelineProgressText"),
-    progressPct:  document.getElementById("pipelineProgressPct"),
-    currentEl:    document.getElementById("pipelineCurrent"),
-    stepEl:       document.getElementById("pipelineStep"),
-    logWrap:      document.getElementById("pipelineLogWrap"),
-    logContainer: document.getElementById("pipelineLog"),
-    startLabel:   "파이프라인",
-  });
-
-  // ── 임베딩 섹션 ──────────────────────────────────────────────
-  createStreamHandler({
-    runUrl:       EMBED_RUN_URL,
-    streamBase:   EMBED_STREAM,
-    btn:          document.getElementById("btnEmbed"),
-    stopBtn:      document.getElementById("btnEmbedStop"),
-    statusBadge:  document.getElementById("embedStatus"),
-    progressWrap: document.getElementById("embedProgressWrap"),
-    progressBar:  document.getElementById("embedProgressBar"),
-    progressText: document.getElementById("embedProgressText"),
-    progressPct:  document.getElementById("embedProgressPct"),
-    currentEl:    document.getElementById("embedCurrent"),
-    logWrap:      document.getElementById("embedLogWrap"),
-    logContainer: document.getElementById("embedLog"),
-    startLabel:   "임베딩",
-  });
-
-  // ── 난이도 분류 섹션 (커스텀 핸들러) ────────────────────────────
-  (function () {
-    const btn          = document.getElementById("btnClassify");
-    const stopBtn      = document.getElementById("btnClassifyStop");
-    const statusBadge  = document.getElementById("classifyStatus");
-    const progressWrap = document.getElementById("classifyProgressWrap");
-    const progressBar  = document.getElementById("classifyProgressBar");
-    const progressText = document.getElementById("classifyProgressText");
-    const progressPct  = document.getElementById("classifyProgressPct");
-    const currentEl    = document.getElementById("classifyCurrent");
-    const logWrap      = document.getElementById("classifyLogWrap");
-    const logContainer = document.getElementById("classifyLog");
-    const previewWrap  = document.getElementById("classifyPreviewWrap");
-    const previewBody  = document.getElementById("classifyPreviewBody");
-    const selectAll    = document.getElementById("classifySelectAll");
-    const noChanges    = document.getElementById("classifyNoChanges");
-    const btnApply     = document.getElementById("btnClassifyApply");
-    const btnCancel    = document.getElementById("btnClassifyCancel");
-    const applyStatus  = document.getElementById("classifyApplyStatus");
-    const previewCtrl  = document.getElementById("classifyPreviewControls");
-
-    const DIFF_COLOR = {
-      "입문": "#16a34a", "초급": "#2563eb",
-      "중급": "#d97706", "고급": "#dc2626", "": "#94a3b8",
-    };
-
-    let es = null;
-    let currentJobId = null;
-    let previewResults = [];
-
-    function setRunning(running) {
-      btn.disabled = running;
-      stopBtn.style.display = running ? "inline-flex" : "none";
-    }
-
-    async function doRun(force = false) {
-      setRunning(true);
-      logContainer.innerHTML = "";
-      previewWrap.style.display = "none";
-      previewBody.innerHTML = "";
-      previewResults = [];
-      applyStatus.textContent = "";
-      progressWrap.style.display = "block";
-      logWrap.style.display = "block";
-      setProgress(progressBar, progressText, progressPct, 0, 0);
-      currentEl.textContent = "난이도 분류 시작 중...";
-      setStatus(statusBadge, "running");
-
-      try {
-        const res = await fetch(CLASSIFY_RUN_URL, {
-          method: "POST",
-          headers: { "X-CSRFToken": CSRF_TOKEN, "Content-Type": "application/json" },
-          body: JSON.stringify(force ? { force: true } : {}),
-        });
-        const data = await res.json();
-        if (res.status === 409) {
-          setRunning(false);
-          statusBadge.className = "status-badge";
-          if (confirm("진행 중인 난이도 분류 작업이 있습니다.\n다시 작업을 진행하겠습니까?")) doRun(true);
-          return;
-        }
-        if (!res.ok) {
-          appendLog(logContainer, "error", { errorMsg: data.error || "알 수 없는 오류" });
-          setStatus(statusBadge, "failed");
-          setRunning(false);
-          return;
-        }
-        startStream(data.job_id);
-      } catch (e) {
-        appendLog(logContainer, "error", { errorMsg: "서버 연결 실패: " + e.message });
-        setStatus(statusBadge, "failed");
-        setRunning(false);
-      }
-    }
-
-    btn.addEventListener("click", () => { if (!btn.disabled) doRun(); });
-
-    stopBtn.addEventListener("click", async () => {
-      if (!currentJobId) return;
-      stopBtn.disabled = true;
-      try {
-        await fetch(STOP_BASE + currentJobId + "/", {
-          method: "POST",
-          headers: { "X-CSRFToken": CSRF_TOKEN },
-        });
-      } catch (_) {}
-      stopBtn.disabled = false;
-    });
-
-    function startStream(jobId) {
-      currentJobId = jobId;
-      if (es) es.close();
-      let isDone = false;
-      es = new EventSource(CLASSIFY_STREAM + jobId + "/");
-
-      es.onmessage = (e) => {
-        const ev = JSON.parse(e.data);
-
-        if (ev.type === "start") {
-          appendLog(logContainer, "info", { errorMsg: `총 ${ev.total}권 분류 시작` });
-
-        } else if (ev.type === "progress") {
-          setProgress(progressBar, progressText, progressPct, ev.done, ev.total);
-          currentEl.textContent = ev.current ? `처리 중: ${ev.current}` : "";
-
-        } else if (ev.type === "log") {
-          if (ev.status === "success") {
-            appendLog(logContainer, "success", { title: ev.title, difficulty: ev.difficulty });
-          } else {
-            appendLog(logContainer, "error", { title: ev.title, errorMsg: ev.error });
-          }
-
-        } else if (ev.type === "cancelled") {
-          isDone = true;
-          currentEl.textContent = "";
-          appendLog(logContainer, "info", {
-            errorMsg: `중단됨 — ${ev.done}건 처리됨 (전체 ${ev.total}건 중)`,
-          });
-          setStatus(statusBadge, "cancelled");
-          es.close(); setRunning(false); currentJobId = null;
-
-        } else if (ev.type === "preview") {
-          isDone = true;
-          setProgress(progressBar, progressText, progressPct, ev.total, ev.total);
-          currentEl.textContent = "";
-          appendLog(logContainer, "info", {
-            errorMsg: `완료 — 성공: ${ev.done}건, 오류: ${ev.errors}건, 합계: ${ev.total}건`,
-          });
-          setStatus(statusBadge, ev.errors > 0 ? "failed" : "done");
-          es.close(); setRunning(false); currentJobId = null;
-          showPreview(ev.results || []);
-
-        } else if (ev.type === "fatal") {
-          isDone = true;
-          appendLog(logContainer, "error", { errorMsg: "치명적 오류: " + ev.error });
-          setStatus(statusBadge, "failed");
-          es.close(); setRunning(false); currentJobId = null;
-        }
-      };
-
-      es.onerror = () => {
-        if (isDone) return;
-        appendLog(logContainer, "error", { errorMsg: "스트림 연결이 끊겼습니다." });
-        setStatus(statusBadge, "failed");
-        es.close(); setRunning(false); currentJobId = null;
-      };
-    }
-
-    function showPreview(results) {
-      // 난이도가 변경된 항목만 표시
-      const changed = results.filter(r => r.old_difficulty !== r.new_difficulty);
-      previewResults = changed;
-      previewBody.innerHTML = "";
-      applyStatus.textContent = "";
-      selectAll.checked = true;
-
-      if (!changed.length) {
-        noChanges.style.display = "block";
-        previewCtrl.style.display = "none";
-        previewWrap.style.display = "block";
-        return;
-      }
-
-      noChanges.style.display = "none";
-      previewCtrl.style.display = "flex";
-
-      changed.forEach((r, i) => {
-        const oldLabel = r.old_difficulty || "(미분류)";
-        const oldColor = DIFF_COLOR[r.old_difficulty] ?? "#94a3b8";
-        const newColor = DIFF_COLOR[r.new_difficulty] ?? "#94a3b8";
-
-        const tr = document.createElement("tr");
-        tr.style.borderBottom = "1px solid var(--border)";
-        tr.innerHTML = `
-          <td style="padding:10px 14px; text-align:center;">
-            <input type="checkbox" class="classify-row-check" data-idx="${i}" checked
-              style="accent-color:var(--primary); cursor:pointer;">
-          </td>
-          <td style="padding:10px 14px;">${escHtml(r.title)}</td>
-          <td style="padding:10px 14px; text-align:center; color:${oldColor};">${escHtml(oldLabel)}</td>
-          <td style="padding:10px 14px; text-align:center; color:${newColor}; font-weight:700;">
-            → ${escHtml(r.new_difficulty)}
-          </td>`;
-        previewBody.appendChild(tr);
-      });
-
-      previewWrap.style.display = "block";
-    }
-
-    // 전체 선택/해제
-    selectAll.addEventListener("change", () => {
-      document.querySelectorAll(".classify-row-check")
-        .forEach(cb => { cb.checked = selectAll.checked; });
-    });
-
-    // 개별 체크박스 변경 시 전체 선택 상태 동기화
-    previewBody.addEventListener("change", (e) => {
-      if (!e.target.classList.contains("classify-row-check")) return;
-      const all     = previewBody.querySelectorAll(".classify-row-check");
-      const checked = previewBody.querySelectorAll(".classify-row-check:checked");
-      selectAll.checked = all.length === checked.length;
-    });
-
-    // 취소
-    btnCancel.addEventListener("click", () => {
-      previewWrap.style.display = "none";
-      previewResults = [];
-    });
-
-    // 적용
-    btnApply.addEventListener("click", async () => {
-      const items = [...previewBody.querySelectorAll(".classify-row-check:checked")]
-        .map(cb => {
-          const r = previewResults[parseInt(cb.dataset.idx)];
-          return { book_list_id: r.book_list_id, difficulty: r.new_difficulty };
-        });
-
-      if (!items.length) {
-        applyStatus.style.color = "var(--text-muted)";
-        applyStatus.textContent = "적용할 항목이 없습니다.";
-        return;
-      }
-
-      btnApply.disabled = true;
-      btnCancel.disabled = true;
-      applyStatus.style.color = "var(--text-muted)";
-      applyStatus.textContent = "적용 중...";
-
-      try {
-        const res = await fetch(CLASSIFY_APPLY_URL, {
-          method: "POST",
-          headers: { "X-CSRFToken": CSRF_TOKEN, "Content-Type": "application/json" },
-          body: JSON.stringify({ items }),
-        });
-        const data = await res.json();
-        if (data.ok) {
-          applyStatus.style.color = "#16a34a";
-          applyStatus.textContent = `✓ ${data.applied}건 적용 완료`;
-          previewResults = [];
-          setTimeout(() => { previewWrap.style.display = "none"; }, 2500);
-        } else {
-          applyStatus.style.color = "#dc2626";
-          applyStatus.textContent = "오류: " + (data.error || "알 수 없는 오류");
-        }
-      } catch (e) {
-        applyStatus.style.color = "#dc2626";
-        applyStatus.textContent = "서버 연결 실패";
-      } finally {
-        btnApply.disabled = false;
-        btnCancel.disabled = false;
-      }
-    });
-  })();
-
-  // ── 연도 추출 섹션 ───────────────────────────────────────────
-  createStreamHandler({
-    runUrl:       YEAR_RUN_URL,
-    streamBase:   YEAR_STREAM,
-    btn:          document.getElementById("btnYear"),
-    stopBtn:      document.getElementById("btnYearStop"),
-    statusBadge:  document.getElementById("yearStatus"),
-    progressWrap: document.getElementById("yearProgressWrap"),
-    progressBar:  document.getElementById("yearProgressBar"),
-    progressText: document.getElementById("yearProgressText"),
-    progressPct:  document.getElementById("yearProgressPct"),
-    currentEl:    document.getElementById("yearCurrent"),
-    logWrap:      document.getElementById("yearLogWrap"),
-    logContainer: document.getElementById("yearLog"),
-    startLabel:   "연도 추출",
-  });
-
-  // ── 카테고리 분류 섹션 (커스텀 핸들러) ──────────────────────────
-  (function () {
-    const btn          = document.getElementById("btnCategory");
-    const stopBtn      = document.getElementById("btnCategoryStop");
-    const statusBadge  = document.getElementById("categoryStatus");
-    const progressWrap = document.getElementById("categoryProgressWrap");
-    const progressBar  = document.getElementById("categoryProgressBar");
-    const progressText = document.getElementById("categoryProgressText");
-    const progressPct  = document.getElementById("categoryProgressPct");
-    const currentEl    = document.getElementById("categoryCurrent");
-    const logWrap      = document.getElementById("categoryLogWrap");
-    const logContainer = document.getElementById("categoryLog");
-    const previewWrap  = document.getElementById("categoryPreviewWrap");
-    const previewBody  = document.getElementById("categoryPreviewBody");
-    const selectAll    = document.getElementById("categorySelectAll");
-    const noChanges    = document.getElementById("categoryNoChanges");
-    const btnApply     = document.getElementById("btnCategoryApply");
-    const btnCancel    = document.getElementById("btnCategoryCancel");
-    const applyStatus  = document.getElementById("categoryApplyStatus");
-    const previewCtrl  = document.getElementById("categoryPreviewControls");
-
-    let es = null;
-    let currentJobId = null;
-    let previewResults = [];
-
-    function setRunning(running) {
-      btn.disabled = running;
-      stopBtn.style.display = running ? "inline-flex" : "none";
-    }
-
-    async function doRun(force = false) {
-      setRunning(true);
-      logContainer.innerHTML = "";
-      previewWrap.style.display = "none";
-      previewBody.innerHTML = "";
-      previewResults = [];
-      applyStatus.textContent = "";
-      progressWrap.style.display = "block";
-      logWrap.style.display = "block";
-      setProgress(progressBar, progressText, progressPct, 0, 0);
-      currentEl.textContent = "카테고리 분류 시작 중...";
-      setStatus(statusBadge, "running");
-
-      try {
-        const res = await fetch(CATEGORY_RUN_URL, {
-          method: "POST",
-          headers: { "X-CSRFToken": CSRF_TOKEN, "Content-Type": "application/json" },
-          body: JSON.stringify(force ? { force: true } : {}),
-        });
-        const data = await res.json();
-        if (res.status === 409) {
-          setRunning(false);
-          statusBadge.className = "status-badge";
-          if (confirm("진행 중인 카테고리 분류 작업이 있습니다.\n다시 작업을 진행하겠습니까?")) doRun(true);
-          return;
-        }
-        if (!res.ok) {
-          appendLog(logContainer, "error", { errorMsg: data.error || "알 수 없는 오류" });
-          setStatus(statusBadge, "failed");
-          setRunning(false);
-          return;
-        }
-        startStream(data.job_id);
-      } catch (e) {
-        appendLog(logContainer, "error", { errorMsg: "서버 연결 실패: " + e.message });
-        setStatus(statusBadge, "failed");
-        setRunning(false);
-      }
-    }
-
-    btn.addEventListener("click", () => { if (!btn.disabled) doRun(); });
-
-    stopBtn.addEventListener("click", async () => {
-      if (!currentJobId) return;
-      stopBtn.disabled = true;
-      try {
-        await fetch(STOP_BASE + currentJobId + "/", {
-          method: "POST",
-          headers: { "X-CSRFToken": CSRF_TOKEN },
-        });
-      } catch (_) {}
-      stopBtn.disabled = false;
-    });
-
-    function startStream(jobId) {
-      currentJobId = jobId;
-      if (es) es.close();
-      let isDone = false;
-      es = new EventSource(CATEGORY_STREAM + jobId + "/");
-
-      es.onmessage = (e) => {
-        const ev = JSON.parse(e.data);
-
-        if (ev.type === "start") {
-          appendLog(logContainer, "info", { errorMsg: `총 ${ev.total}권 분류 시작` });
-
-        } else if (ev.type === "progress") {
-          setProgress(progressBar, progressText, progressPct, ev.done, ev.total);
-          currentEl.textContent = ev.current ? `처리 중: ${ev.current}` : "";
-
-        } else if (ev.type === "log") {
-          if (ev.status === "success") {
-            const cats = (ev.categories || []).join(", ");
-            appendLog(logContainer, "success", { title: ev.title, difficulty: cats });
-          } else {
-            appendLog(logContainer, "error", { title: ev.title, errorMsg: ev.error });
-          }
-
-        } else if (ev.type === "cancelled") {
-          isDone = true;
-          currentEl.textContent = "";
-          appendLog(logContainer, "info", {
-            errorMsg: `중단됨 — ${ev.done}건 처리됨 (전체 ${ev.total}건 중)`,
-          });
-          setStatus(statusBadge, "cancelled");
-          es.close(); setRunning(false); currentJobId = null;
-
-        } else if (ev.type === "preview") {
-          isDone = true;
-          setProgress(progressBar, progressText, progressPct, ev.total, ev.total);
-          currentEl.textContent = "";
-          appendLog(logContainer, "info", {
-            errorMsg: `완료 — 성공: ${ev.done}건, 오류: ${ev.errors}건, 합계: ${ev.total}건`,
-          });
-          setStatus(statusBadge, ev.errors > 0 ? "failed" : "done");
-          es.close(); setRunning(false); currentJobId = null;
-          showPreview(ev.results || []);
-
-        } else if (ev.type === "fatal") {
-          isDone = true;
-          appendLog(logContainer, "error", { errorMsg: "치명적 오류: " + ev.error });
-          setStatus(statusBadge, "failed");
-          es.close(); setRunning(false); currentJobId = null;
-        }
-      };
-
-      es.onerror = () => {
-        if (isDone) return;
-        appendLog(logContainer, "error", { errorMsg: "스트림 연결이 끊겼습니다." });
-        setStatus(statusBadge, "failed");
-        es.close(); setRunning(false); currentJobId = null;
-      };
-    }
-
-    function showPreview(results) {
-      previewResults = results;
-      previewBody.innerHTML = "";
-      applyStatus.textContent = "";
-      selectAll.checked = true;
-
-      if (!results.length) {
-        noChanges.style.display = "block";
-        previewCtrl.style.display = "none";
-        previewWrap.style.display = "block";
-        return;
-      }
-
-      noChanges.style.display = "none";
-      previewCtrl.style.display = "flex";
-
-      results.forEach((r, i) => {
-        const oldLabel = r.old_categories.length ? r.old_categories.join(", ") : "(없음)";
-        const newLabel = r.new_categories.join(", ");
-
-        const tr = document.createElement("tr");
-        tr.style.borderBottom = "1px solid var(--border)";
-        tr.innerHTML = `
-          <td style="padding:10px 14px; text-align:center;">
-            <input type="checkbox" class="category-row-check" data-idx="${i}" checked
-              style="accent-color:var(--primary); cursor:pointer;">
-          </td>
-          <td style="padding:10px 14px;">${escHtml(r.title)}</td>
-          <td style="padding:10px 14px; color:var(--text-muted);">${escHtml(oldLabel)}</td>
-          <td style="padding:10px 14px; font-weight:700; color:var(--primary);">→ ${escHtml(newLabel)}</td>`;
-        previewBody.appendChild(tr);
-      });
-
-      previewWrap.style.display = "block";
-    }
-
-    selectAll.addEventListener("change", () => {
-      document.querySelectorAll(".category-row-check")
-        .forEach(cb => { cb.checked = selectAll.checked; });
-    });
-
-    previewBody.addEventListener("change", (e) => {
-      if (!e.target.classList.contains("category-row-check")) return;
-      const all     = previewBody.querySelectorAll(".category-row-check");
-      const checked = previewBody.querySelectorAll(".category-row-check:checked");
-      selectAll.checked = all.length === checked.length;
-    });
-
-    btnCancel.addEventListener("click", () => {
-      previewWrap.style.display = "none";
-      previewResults = [];
-    });
-
-    btnApply.addEventListener("click", async () => {
-      const items = [...previewBody.querySelectorAll(".category-row-check:checked")]
-        .map(cb => {
-          const r = previewResults[parseInt(cb.dataset.idx)];
-          return { book_list_id: r.book_list_id, categories: r.new_categories };
-        });
-
-      if (!items.length) {
-        applyStatus.style.color = "var(--text-muted)";
-        applyStatus.textContent = "적용할 항목이 없습니다.";
-        return;
-      }
-
-      btnApply.disabled = true;
-      btnCancel.disabled = true;
-      applyStatus.style.color = "var(--text-muted)";
-      applyStatus.textContent = "적용 중...";
-
-      try {
-        const res = await fetch(CATEGORY_APPLY_URL, {
-          method: "POST",
-          headers: { "X-CSRFToken": CSRF_TOKEN, "Content-Type": "application/json" },
-          body: JSON.stringify({ items }),
-        });
-        const data = await res.json();
-        if (data.ok) {
-          applyStatus.style.color = "#16a34a";
-          applyStatus.textContent = `✓ ${data.applied}건 적용 완료`;
-          previewResults = [];
-          setTimeout(() => { previewWrap.style.display = "none"; }, 2500);
-        } else {
-          applyStatus.style.color = "#dc2626";
-          applyStatus.textContent = "오류: " + (data.error || "알 수 없는 오류");
-        }
-      } catch (e) {
-        applyStatus.style.color = "#dc2626";
-        applyStatus.textContent = "서버 연결 실패";
-      } finally {
-        btnApply.disabled = false;
-        btnCancel.disabled = false;
-      }
-    });
-  })();
-
-  // ── 데이터 수집 섹션 ─────────────────────────────────────────
-  createStreamHandler({
-    runUrl:       COLLECT_RUN_URL,
-    streamBase:   COLLECT_STREAM,
-    btn:          document.getElementById("btnCollect"),
-    stopBtn:      document.getElementById("btnCollectStop"),
-    statusBadge:  document.getElementById("collectStatus"),
-    progressWrap: document.getElementById("collectProgressWrap"),
-    progressBar:  document.getElementById("collectProgressBar"),
-    progressText: document.getElementById("collectProgressText"),
-    progressPct:  document.getElementById("collectProgressPct"),
-    currentEl:    document.getElementById("collectCurrent"),
-    logWrap:      document.getElementById("collectLogWrap"),
-    logContainer: document.getElementById("collectLog"),
-    startLabel:   "데이터 수집",
-  });
-
-  // ── 썸네일 일괄 갱신 섹션 ────────────────────────────────────
-  (function () {
-    const btn        = document.getElementById("btnSyncThumb");
-    const statusBadge = document.getElementById("thumbSyncStatus");
-
-    btn.addEventListener("click", async () => {
-      if (btn.disabled) return;
-      btn.disabled = true;
-      statusBadge.className = "status-badge running";
-      statusBadge.textContent = "갱신 시작 중...";
-
-      try {
-        const res  = await fetch(SYNC_THUMBNAILS_URL, {
-          method: "POST",
-          headers: { "X-CSRFToken": CSRF_TOKEN },
-        });
-        const data = await res.json();
-        if (data.ok) {
-          statusBadge.className = "status-badge done";
-          statusBadge.textContent = data.message || "백그라운드 갱신 시작됨";
-        } else {
-          statusBadge.className = "status-badge failed";
-          statusBadge.textContent = data.message || "이미 갱신 중입니다.";
-        }
-      } catch (e) {
-        statusBadge.className = "status-badge failed";
-        statusBadge.textContent = "서버 연결 실패";
-      } finally {
-        btn.disabled = false;
-      }
-    });
-  })();
-
-  // ── 통계 카드 팝오버 ─────────────────────────────────────────
-  (function () {
-    const overlay  = document.getElementById("statPopoverOverlay");
-    const titleEl  = document.getElementById("statPopoverTitle");
-    const countEl  = document.getElementById("statPopoverCount");
-    const body     = document.getElementById("statPopoverBody");
-    const closeBtn = document.getElementById("statPopoverClose");
-
-    function closePopover() {
-      overlay.classList.remove("open");
-      body.innerHTML = '<p class="stat-popover-loading">불러오는 중...</p>';
-    }
-
-    closeBtn.addEventListener("click", closePopover);
-    overlay.addEventListener("click", (e) => { if (e.target === overlay) closePopover(); });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePopover(); });
-
-    document.querySelectorAll(".stat-card-issue[data-popover-type]").forEach(card => {
-      card.addEventListener("click", async () => {
-        const type  = card.dataset.popoverType;
-        const title = card.dataset.popoverTitle;
-        titleEl.textContent = title;
-        countEl.textContent = "";
-        body.innerHTML = '<p class="stat-popover-loading">불러오는 중...</p>';
-        overlay.classList.add("open");
-
-        try {
-          const res  = await fetch(BOOKS_LIST_URL + "?type=" + type);
-          const data = await res.json();
-
-          if (!res.ok || !data.books) {
-            body.innerHTML = `<p class="stat-popover-empty">오류: ${escHtml(data.error || "알 수 없는 오류")}</p>`;
-            return;
-          }
-
-          countEl.textContent = `(${data.books.length}권)`;
-
-          if (!data.books.length) {
-            body.innerHTML = '<p class="stat-popover-empty">해당 도서가 없습니다.</p>';
-            return;
-          }
-
-          body.innerHTML = data.books.map(b => `
-            <a href="${escHtml(b.url)}" class="stat-popover-item" target="_blank" rel="noopener">
-              <span class="stat-popover-code">${escHtml(b.book_code)}</span>
-              <span class="stat-popover-title">${escHtml(b.title)}</span>
-            </a>`).join("");
-        } catch (e) {
-          body.innerHTML = `<p class="stat-popover-empty">서버 연결 실패: ${escHtml(e.message)}</p>`;
-        }
-      });
-    });
-  })();
-</script>
+{{ difficulties|json_script:"difficulty-order" }}
+<div id="pipelineConfig" hidden
+     data-csrf="{{ csrf_token }}"
+     data-books-list-url="{% url 'pipeline:books_list' %}"
+     data-pipeline-run-url="{% url 'pipeline:run' %}"
+     data-pipeline-stream-url="{% url 'pipeline:stream' '00000000-0000-0000-0000-000000000000' %}"
+     data-stop-url="{% url 'pipeline:stop' '00000000-0000-0000-0000-000000000000' %}"
+     data-embed-run-url="{% url 'pipeline:embed_run' %}"
+     data-embed-stream-url="{% url 'pipeline:embed_stream' '00000000-0000-0000-0000-000000000000' %}"
+     data-classify-run-url="{% url 'pipeline:classify_run' %}"
+     data-classify-stream-url="{% url 'pipeline:classify_stream' '00000000-0000-0000-0000-000000000000' %}"
+     data-classify-apply-url="{% url 'pipeline:classify_apply' %}"
+     data-year-run-url="{% url 'pipeline:year_run' %}"
+     data-year-stream-url="{% url 'pipeline:year_stream' '00000000-0000-0000-0000-000000000000' %}"
+     data-candidates-apply-url="{% url 'pipeline:candidates_apply' %}"
+     data-category-run-url="{% url 'pipeline:category_run' %}"
+     data-category-stream-url="{% url 'pipeline:category_stream' '00000000-0000-0000-0000-000000000000' %}"
+     data-category-apply-url="{% url 'pipeline:category_apply' %}"
+     data-collect-run-url="{% url 'pipeline:collect_run' %}"
+     data-collect-stream-url="{% url 'pipeline:collect_stream' '00000000-0000-0000-0000-000000000000' %}"
+     data-sync-thumbnails-url="{% url 'books:sync_thumbnails' %}"
+     data-thumb-scan-url="{% url 'pipeline:thumbnails_scan' %}"
+     data-thumb-clean-url="{% url 'pipeline:thumbnails_clean' %}"
+     data-kyobo-candidates-url="{% url 'pipeline:kyobo_candidates' %}"
+     data-kyobo-apply-url="{% url 'pipeline:kyobo_apply' %}"
+     data-kyobo-dismiss-url="{% url 'pipeline:kyobo_dismiss' %}"
+     data-kyobo-reset-url="{% url 'pipeline:kyobo_reset' %}"></div>
+<script src="{% static 'js/pipeline.js' %}"></script>
 {% endblock %}
