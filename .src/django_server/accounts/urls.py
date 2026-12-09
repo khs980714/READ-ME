@@ -18,6 +18,7 @@ urlpatterns = [
     # ── 계정 관리 (/members/..., 관리자 전용) ──
     path("members/", views.account_manage, name="manage"),              # 계정 관리
     path("members/courses/", views.course_manage, name="courses"),      # 교육과정 편집
+    path("members/usage/", views.usage_manage, name="usage"),           # 개인별 AI 챗봇 사용량(토큰)
 
     # 예전 주소 → 새 주소 (쿼리스트링 유지)
     path("accounts/manage/", RedirectView.as_view(pattern_name="accounts:manage", query_string=True)),

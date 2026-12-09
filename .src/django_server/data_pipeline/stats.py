@@ -3,7 +3,7 @@
 from django.core.cache import cache
 from django.db.models import Count
 
-from books.models import Book, BookEmbedding, BookList, KyoboCandidate
+from books.models import Book, BookEmbedding, BookList, ScrapCandidate
 
 _PIPELINE_STATS_CACHE_KEY = "pipeline:stats"
 _PIPELINE_STATS_CACHE_TTL = 60  # 1분 캐시 (파이프라인 실행 후 캐시 무효화)
@@ -38,7 +38,7 @@ def pipeline_stats() -> dict:
         "unclassified": BookList.objects.exclude(description="").filter(difficulty="").count(),
         "missing_year": BookList.objects.filter(publication_year__isnull=True).count(),
         "missing_category": missing_category_queryset().count(),
-        "kyobo_pending": KyoboCandidate.objects.values("book_list").distinct().count(),
+        "scrap_pending": ScrapCandidate.objects.values("book_list").distinct().count(),
         "thumb_with_url":    BookList.objects.exclude(thumbnail_url="").count(),
         "thumb_without_url": BookList.objects.filter(thumbnail_url="").count(),
         "thumb_with_file":   BookList.objects.exclude(thumbnail="").count(),

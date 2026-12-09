@@ -1,11 +1,17 @@
 """한·영 기술 용어 동의어 — 키워드 조회·목차 매칭에서 양쪽 표기를 모두 찾기 위해 사용.
 
+동의어 표는 DB search_synonyms(Django 도서 관리·데이터 관리 화면에서 편집)를 1분 캐시로 읽습니다.
+DB를 읽지 못하면 아래 _GROUPS(초기값과 같은 내장 표)를 씁니다.
+
 분석기는 "장고"→"Django"처럼 영문으로 정규화하지만, 도서 제목·목차에는
 "점프 투 장고", "코랩과 주피터 노트북"처럼 한글 표기가 많습니다.
 질문 정규화(normalize_question)도 여기에 둡니다.
 """
 
+import logging
 import re
+import threading
+import time
 
 _GROUPS: list[tuple[str, ...]] = [
     ("Django", "장고"), ("Python", "파이썬"), ("Java", "자바"), ("JavaScript", "자바스크립트"),
@@ -19,10 +25,39 @@ _GROUPS: list[tuple[str, ...]] = [
     ("PyTorch", "파이토치"), ("Algorithm", "알고리즘"), ("Network", "네트워크"),
     ("정보처리기사", "정처기"), ("C++", "씨쁠쁠"), ("Go", "고랭"),
 ]
-_INDEX: dict[str, tuple[str, ...]] = {}
-for _g in _GROUPS:
-    for _w in _g:
-        _INDEX[_w.lower()] = _g
+logger = logging.getLogger(__name__)
+SYNONYM_CACHE_SEC = 60
+
+
+def _build_index(groups) -> dict[str, tuple[str, ...]]:
+    index: dict[str, tuple[str, ...]] = {}
+    for g in groups:
+        g = tuple(w for w in g if w)
+        for w in g:
+            index[w.lower()] = g
+    return index
+
+
+_cache = {"at": float("-inf"), "index": _build_index(_GROUPS)}
+_cache_lock = threading.Lock()
+
+
+def _index() -> dict[str, tuple[str, ...]]:
+    """DB 동의어 표 (1분마다 다시 읽음). 실패하면 직전 값(처음엔 내장 표) 유지."""
+    now = time.monotonic()
+    if now - _cache["at"] < SYNONYM_CACHE_SEC:
+        return _cache["index"]
+    with _cache_lock:
+        if now - _cache["at"] >= SYNONYM_CACHE_SEC:
+            _cache["at"] = now
+            try:
+                from db import fetch_synonym_groups
+                groups = fetch_synonym_groups()
+                if groups:
+                    _cache["index"] = _build_index(groups)
+            except Exception as exc:
+                logger.warning("동의어 표 조회 실패 — 이전 값 사용: %s", exc)
+    return _cache["index"]
 
 
 def expand_terms(terms: list[str], max_terms: int = 10) -> list[str]:
@@ -33,7 +68,7 @@ def expand_terms(terms: list[str], max_terms: int = 10) -> list[str]:
         t = (t or "").strip()
         if not t:
             continue
-        for w in (t, *_INDEX.get(t.lower(), ())):
+        for w in (t, *_index().get(t.lower(), ())):
             if w.lower() not in seen:
                 seen.add(w.lower())
                 out.append(w)

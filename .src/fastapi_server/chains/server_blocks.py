@@ -1,7 +1,5 @@
 """LLM 호출 없이 서버가 직접 만드는 응답 블록 (keyword_search / out_of_scope / 결과 0건)."""
 
-from urllib.parse import quote
-
 from schemas.blocks import SCHEMA_VERSION
 
 DEFAULT_FOLLOWUPS = ["파이썬 입문 책", "백엔드 로드맵", "SQLD 수험서"]
@@ -61,16 +59,23 @@ def toc_full(book_list_id: int, title: str, tree: list[dict], other_editions: li
     return envelope("toc_lookup", "toc_full", blocks)
 
 
-def book_table(keyword: str, ids: list[int], total: int, hidden_old: int = 0) -> dict:
+# "도서 목록에서 더 보기"에 담을 최대 도서 수 (링크 길이 제한)
+MORE_MAX_IDS = 300
+
+
+def book_table(keyword: str, ids: list[int], total: int, hidden_old: int = 0,
+               all_ids: list[int] | None = None, intent: str = "keyword_search",
+               followups: list[str] | None = None) -> dict:
     if not ids:
-        return no_results("keyword_search", keyword)
+        return no_results(intent, keyword)
     shown = f" 그중 {len(ids)}종을 보여드려요." if total > len(ids) else ""
     if hidden_old:
         shown += f" 같은 책의 이전 연도판 {hidden_old}종은 빼고 최신판만 보여드려요."
-    return envelope("keyword_search", "book_table", [
+    return envelope(intent, "book_table", [
         {"type": "text", "content": f"'{keyword}' 관련 도서 {total}종이 있습니다.{shown}"},
         {"type": "book_table", "keyword": keyword, "total": total,
          "rows": [{"book_list_id": i} for i in ids],
-         "more_url": f"/?q={quote(keyword)}" if total > 10 else None},
-        {"type": "followups", "suggestions": [f"{keyword} 입문 책 추천", f"{keyword} 로드맵", "다른 분야 책 있어?"]},
+         # 링크는 Django가 이 id들의 도서 코드로 만듦 (도서 목록 검색창에 "D-021~D-023, D-090")
+         "more_ids": (all_ids or ids)[:MORE_MAX_IDS] if total > 10 else []},
+        {"type": "followups", "suggestions": followups or [f"{keyword} 입문 책 추천", f"{keyword} 로드맵", "다른 분야 책 있어?"]},
     ])

@@ -29,7 +29,7 @@ graph LR
         Purge["chat_purge"]
     end
     NVIDIA["NVIDIA NIM (LLM·임베딩)"]
-    Kyobo["교보문고 (스크래핑)"]
+    Scrap["외부 도서 사이트 (스크래핑, BOOK_SCRAP_DOMAIN)"]
     Discord["Discord OAuth2"]
     LangSmith["LangSmith"]
 
@@ -40,7 +40,7 @@ graph LR
     FastAPI --> DB
     Purge --> DB
     FastAPI -- HTTPS --> NVIDIA
-    Django -- HTTPS --> Kyobo
+    Django -- HTTPS --> Scrap
     Django -- HTTPS --> Discord
     FastAPI -.-> LangSmith
 ```
@@ -52,9 +52,9 @@ graph LR
 | 앱 | 주요 파일 | 내용 |
 |---|---|---|
 | `accounts` | `middleware.py` · `tokens.py` · `roles.py` · `services.py` | JWT 쿠키 인증(`readme_access`/`readme_refresh`/`readme_admin`, 브라우저 세션 쿠키), Discord 로그인, 역할(수강생·매니저·관리자), 교육과정·기수, 계정 관리 |
-| `books` | `views.py` · `stats.py` · `services/` | 도서 목록·상세, 도서 관리, 통계. 비즈니스 로직은 `services/` 패키지 (`kyobo`·`enrich`·`forms`·`cards`·`codes`·`titles`·`thumbnails`) |
+| `books` | `views.py` · `stats.py` · `services/` | 도서 목록·상세, 도서 관리, 통계. 비즈니스 로직은 `services/` 패키지 (`book_scrap`·`enrich`·`forms`·`cards`·`codes`·`titles`·`thumbnails`) |
 | `chat` | `views.py` · `services.py` · `envelope.py` · `limits.py` | 챗봇 API, 채팅 저장·보존, 응답 블록에 도서 정보 채우기, 사용량 제한 |
-| `data_pipeline` | `views.py` · `jobs.py` · `workers.py` · `views_kyobo.py` | 데이터 관리 화면, SSE 작업 실행기, 작업 7종, 교보 후보·썸네일 정리, `run_pipeline` 등 관리 커맨드 |
+| `data_pipeline` | `views.py` · `jobs.py` · `workers.py` · `views_scrap.py` | 데이터 관리 화면, SSE 작업 실행기, 작업 8종, 수집 후보·썸네일 정리, `run_pipeline` 등 관리 커맨드 |
 | `config` | `settings.py` · `model_server.py` | 설정(환경 변수), FastAPI 호출 공용 |
 
 정적 파일: `static/js/` (`base.js` 공통 · `chatbot.js`+`chatbot_blocks.js` 챗봇 · `pipeline.js` · `stats.js` · `book_form.js` · `members.js`), `static/css/` (`style.css` 공통 + 화면별).
@@ -65,7 +65,7 @@ graph LR
 
 ```mermaid
 graph TD
-    A["도서 추가 (화면 · data.csv load_books)"] --> B["교보문고 검색·상세 수집<br/>소개 · 목차 · 썸네일 · 판차"]
+    A["도서 추가 (화면 · data.csv load_books)"] --> B["외부 도서 사이트 검색·상세 수집<br/>소개 · 목차 · 썸네일 · 판차"]
     B --> C["LLM 분류 (FastAPI /embed/classify*)<br/>난이도 · 카테고리"]
     C --> D["임베딩 (FastAPI /embed/book)<br/>book_embeddings (BookList 단위)"]
 ```

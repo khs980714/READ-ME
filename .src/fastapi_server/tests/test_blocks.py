@@ -177,6 +177,13 @@ class FormatTest(unittest.TestCase):
         a = QueryAnalysis(intent="book_detail", missing_info=["x"], confidence=0.1)
         self.assertEqual(pick_format(a), "book_detail")
 
+    def test_book_table_more_ids_cover_all_matches(self):
+        from chains.server_blocks import book_table
+        env = book_table("python", list(range(1, 31)), 40, all_ids=list(range(1, 41)))
+        block = BlockAdapter.validate_python(env["blocks"][1])
+        self.assertEqual(block.more_ids, list(range(1, 41)))
+        self.assertEqual(book_table("x", [1, 2], 2)["blocks"][1]["more_ids"], [])
+
     def test_server_formats(self):
         self.assertEqual(pick_format(QueryAnalysis(intent="keyword_search")), "book_table")
         self.assertEqual(pick_format(QueryAnalysis(intent="out_of_scope")), "notice")
@@ -286,6 +293,55 @@ class ClassifyParseTest(unittest.TestCase):
         self.assertEqual(parse_categories("자격증, 취업"), ["자격증", "취업"])
         self.assertEqual(parse_categories("엉뚱한 답"), [DEFAULT_CATEGORY])
 
+
+
+class CertOverviewTest(unittest.TestCase):
+    def test_exam_of(self):
+        from chains.retriever import exam_of
+        self.assertEqual(exam_of("2025 시대에듀 유선배 SQL개발자(SQLD) 과외노트"), "SQLD")
+        self.assertEqual(exam_of("2026 이기적 정보처리산업기사 필기+실기 올인원"), "정보처리산업기사")
+        self.assertEqual(exam_of("2025 알기사 정보보안기사 산업기사 필기"), "정보보안기사")
+        self.assertIsNone(exam_of("자격증 대비 책 추천해줘"))
+        self.assertIsNone(exam_of("Do it! 알고리즘 코딩 테스트 파이썬 편"))
+
+    def test_cert_category_table_keeps_intent_and_followups(self):
+        from chains.server_blocks import book_table
+        env = book_table("자격증", [3, 1, 2], 3, intent="career_certification",
+                         followups=["정보처리기사 책 추천", "SQLD 책 추천"])
+        self.assertEqual((env["intent"], env["format"]), ("career_certification", "book_table"))
+        self.assertEqual([r["book_list_id"] for r in env["blocks"][1]["rows"]], [3, 1, 2])
+        self.assertEqual(env["blocks"][2]["suggestions"], ["정보처리기사 책 추천", "SQLD 책 추천"])
+
+
+class UsageTest(unittest.TestCase):
+    def test_record_sums_calls_including_gathered_tasks(self):
+        import asyncio
+        from types import SimpleNamespace
+
+        import usage
+
+        msg = SimpleNamespace(usage_metadata={"input_tokens": 100, "output_tokens": 20})
+
+        async def run():
+            u = usage.start()
+            usage.record(msg)
+            await asyncio.gather(asyncio.to_thread(lambda: None), asyncio.create_task(_rec()))
+            usage.record(SimpleNamespace())   # usage_metadata 없는 응답도 호출 수만 셈
+            return u
+
+        async def _rec():
+            usage.record(msg)
+
+        self.assertEqual(asyncio.run(run()), {"input_tokens": 200, "output_tokens": 40, "llm_calls": 3})
+
+    def test_record_without_start_is_ignored(self):
+        import contextvars
+        from types import SimpleNamespace
+
+        import usage
+
+        ctx = contextvars.Context()
+        ctx.run(usage.record, SimpleNamespace(usage_metadata={"input_tokens": 5}))  # 예외 없이 무시
 
 if __name__ == "__main__":
     unittest.main()

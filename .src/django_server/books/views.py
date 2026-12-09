@@ -4,7 +4,7 @@ import logging
 from django.contrib import messages
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, When
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -24,9 +24,19 @@ from .services import (
     initial_form_data,
     link_codes,
     parse_book_codes,
+    parse_code_query,
     relink_book,
+    SynonymError,
+    book_text,
+    delete_group,
+    groups_for_text,
+    new_terms_only,
+    save_group,
+    search_term_groups,
+    suggest_synonyms,
     save_thumbnail,
     schedule_embedding_refresh,
+    schedule_extract,
     scrape_from_url,
     start_bulk_thumbnail_refresh,
 )
@@ -52,14 +62,23 @@ def book_list(request):
     query = request.GET.get("q", "").strip()
     difficulty = request.GET.get("difficulty", "")
     category_id = request.GET.get("category", "")
+    # 여러 도서 코드("D-021~D-023, D-090") → 그 코드만, 입력 순서대로 (챗봇 "도서 목록에서 더 보기"도 이 형식)
+    codes = parse_code_query(query)
 
-    if query:
-        qs = qs.filter(
-            Q(book_list__title__icontains=query)
-            | Q(book_list__edition__icontains=query)
-            | Q(book_list__author__name__icontains=query)
-            | Q(book_code__icontains=query)
-        ).distinct()
+    if codes:
+        qs = qs.filter(book_code__in=codes).order_by(
+            Case(*[When(book_code=c, then=pos) for pos, c in enumerate(codes)], output_field=IntegerField()),
+        )
+    elif query:
+        # 단어마다 한·영 동의어까지 (python → 파이썬도). 단어끼리는 AND
+        for words in search_term_groups(query):
+            cond = Q()
+            for w in words:
+                cond |= (Q(book_list__title__icontains=w) | Q(book_list__subtitle__icontains=w)
+                         | Q(book_list__edition__icontains=w) | Q(book_list__author__name__icontains=w)
+                         | Q(book_code__icontains=w))
+            qs = qs.filter(cond)
+        qs = qs.distinct()
     if difficulty == "미분류":
         qs = qs.filter(book_list__difficulty="")
     elif difficulty:
@@ -178,6 +197,7 @@ def book_add(request):
 
     return render(request, "books/manage_form.html", {
         "mode": "add",
+        "synonym_groups": [],
         "book_list": None,
         "selected_category_ids": set(),
         "categories": categories,
@@ -261,7 +281,8 @@ def book_edit(request, pk):
                     saved_msg = f"도서 [{book.book_code}] {fields['title']} 이(가) 수정되었습니다."
                     if needs_reembed:
                         schedule_embedding_refresh(book_list.pk)
-                        saved_msg += " 임베딩 재생성이 백그라운드에서 진행됩니다."
+                        schedule_extract(book_list.pk)   # 바뀐 제목·소개로 검색 동의어도 AI가 다시 찾음
+                        saved_msg += " 임베딩 재생성과 검색 동의어 추출이 백그라운드에서 진행됩니다."
                     messages.success(request, saved_msg)
                     return redirect("books:manage")
 
@@ -274,6 +295,7 @@ def book_edit(request, pk):
 
     return render(request, "books/manage_form.html", {
         "mode": "edit",
+        "synonym_groups": groups_for_text(book_text(book_list)),
         "book": book,
         "book_list": book_list,
         "form_data": form_data,
@@ -391,7 +413,13 @@ def book_delete(request, pk):
 
 @manager_required
 def stats_page(request):
-    return render(request, "books/stats.html", {"difficulties": BookList.Difficulty.values})
+    from chat import query_stats
+    return render(request, "books/stats.html", {
+        "difficulties": BookList.Difficulty.values,
+        "chat_periods": [(k, v[0]) for k, v in query_stats.PERIODS.items()],
+        "chat_default_period": query_stats.DEFAULT_PERIOD,
+        "chat_groups": query_stats.group_options(),
+    })
 
 
 @manager_required
@@ -404,3 +432,63 @@ def stats_books_api(request):
 def stats_api(request):
     """통계 데이터 JSON API — 5분 캐시."""
     return JsonResponse(stats.stats_data())
+
+
+@manager_required
+def chat_stats_api(request):
+    """AI 챗봇 질문 통계.
+
+    기간: period=7d|30d|90d|all 또는 start·end=YYYY-MM-DD
+    그룹: group=manager|none|<교육과정 id>, cohort=<기수> (교육과정을 고른 경우만)
+    """
+    from chat import query_stats
+    g = request.GET
+    return JsonResponse(query_stats.summary(g.get("period", ""), g.get("start", ""), g.get("end", ""),
+                                            g.get("group", ""), g.get("cohort", "")))
+
+
+# ── 검색 동의어 (AJAX, 매니저 이상) ───────────────────────────
+
+def _json_body(request) -> dict:
+    try:
+        data = json.loads(request.body or "{}")
+        return data if isinstance(data, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _group_json(group) -> dict:
+    return {"id": group.pk, "terms": list(group.terms), "source": group.source}
+
+
+@_staff_required
+@require_POST
+def synonym_save(request):
+    """{id?, terms: "Python, 파이썬"} → 저장 (겹치는 묶음은 합침)."""
+    data = _json_body(request)
+    group_id = data.get("id")
+    try:
+        group, merged = save_group(data.get("terms") or "", group_id=int(group_id) if group_id else None)
+    except (SynonymError, ValueError, TypeError) as exc:
+        return JsonResponse({"ok": False, "error": str(exc) if isinstance(exc, SynonymError) else "잘못된 요청입니다."}, status=400)
+    return JsonResponse({"ok": True, "group": _group_json(group), "merged": merged})
+
+
+@_staff_required
+@require_POST
+def synonym_delete(request, pk):
+    if not delete_group(pk):
+        return JsonResponse({"ok": False, "error": "이미 삭제된 동의어입니다."}, status=404)
+    return JsonResponse({"ok": True})
+
+
+@_staff_required
+@require_POST
+def synonym_suggest(request):
+    """{title, subtitle, description} → AI가 찾은 표기 묶음 중 표에 없는 것 (저장하지 않음)."""
+    data = _json_body(request)
+    title = (data.get("title") or "").strip()
+    if not title:
+        return JsonResponse({"ok": False, "error": "도서명을 먼저 입력하세요."}, status=400)
+    groups = suggest_synonyms(title, (data.get("subtitle") or "").strip(), (data.get("description") or "").strip())
+    return JsonResponse({"ok": True, "groups": new_terms_only(groups)})

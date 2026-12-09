@@ -5,7 +5,7 @@
 
 from unittest import mock
 
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from .models import Author, Book, BookList, Category, Publisher
 from .services import (
@@ -17,7 +17,7 @@ from .services import (
     normalize_book_code,
     parse_book_codes,
 )
-from .services.kyobo import _split_description_toc
+from .services.book_scrap import _split_description_toc
 
 
 class BookCodeTest(SimpleTestCase):
@@ -35,6 +35,36 @@ class BookCodeTest(SimpleTestCase):
         self.assertEqual(code_label(["D-021"]), "D-021")
         self.assertEqual(code_label(["D-021", "D-022", "D-023"]), "D-021~D-023")
         self.assertEqual(code_label(["D-021", "D-030"]), "D-021 외 1권")
+
+
+class CodeQueryTest(SimpleTestCase):
+    def test_parse_code_query(self):
+        from .services import parse_code_query
+        self.assertEqual(parse_code_query("D-021~D-023, d-090, 331"), ["D-021", "D-022", "D-023", "D-090", "D-331"])
+        self.assertIsNone(parse_code_query("D-021"))            # 한 개는 일반 검색
+        self.assertIsNone(parse_code_query("파이썬, 자바"))      # 코드 형식이 아니면 일반 검색
+        self.assertIsNone(parse_code_query("D-001~E-003"))      # 접두사가 다른 범위
+        self.assertIsNone(parse_code_query("D-001~D-999"))      # 과도한 범위
+
+    def test_compact_codes(self):
+        from .services import compact_codes
+        self.assertEqual(compact_codes(["D-021", "D-022", "D-023", "D-090", "E-7"]), ["D-021~D-023", "D-090", "E-7"])
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+class SearchTermTest(TestCase):
+    """동의어 표는 DB(search_synonyms, 마이그레이션 0017 초기값)에서 읽음."""
+
+    def setUp(self):
+        from django.core.cache import cache as _cache
+        _cache.clear()
+
+    def test_search_term_groups(self):
+        from .services import search_term_groups
+        self.assertEqual(search_term_groups("python"), [["python", "파이썬"]])
+        self.assertEqual(search_term_groups(" 파이썬  입문 "), [["파이썬", "Python"], ["입문"]])
+        self.assertEqual(search_term_groups("spring boot"), [["spring boot", "스프링 부트"]])
+        self.assertEqual(search_term_groups(""), [])
 
 
 class TitleParsingTest(SimpleTestCase):
@@ -110,6 +140,7 @@ def _fake_model_server(path, payload, timeout=30, owner_key=None):
         "/embed/classify": {"difficulty": "중급"},
         "/embed/classify-category": {"categories": ["웹 개발"]},
         "/embed/book": {"book_list_id": payload.get("book_list_id"), "status": "ok"},
+        "/embed/classify-synonyms": {"groups": [["Django", "장고"], ["Celery", "셀러리"]]},
     }[path]
     return httpx.Response(200, json=data, request=httpx.Request("POST", "http://model" + path))
 
@@ -230,6 +261,14 @@ class BookManageViewTest(TestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertFalse(Book.objects.filter(pk=book.pk).exists())
 
+
+    def test_deleting_last_code_removes_orphan_booklist(self):
+        a = self.make_book(code="D-921", title="두 권 있는 책")
+        b = Book.objects.create(book_code="D-922", book_list=a.book_list, is_active=True)
+        self.client.post(reverse("books:delete", args=[a.pk]))
+        self.assertTrue(BookList.objects.filter(pk=b.book_list_id).exists())   # 아직 D-922가 남음
+        self.client.post(reverse("books:delete", args=[b.pk]))
+        self.assertFalse(BookList.objects.filter(pk=b.book_list_id).exists())
     # ── 목록 · 통계 ──
     def test_public_list_search_and_suggestions(self):
         self.make_book(title="스프링 부트")
@@ -238,6 +277,30 @@ class BookManageViewTest(TestCase):
         self.assertEqual(len(resp.context["books"]), 1)
         resp = self.client.get(reverse("books:list"), {"q": "없는책"})
         self.assertTrue(resp.context["suggested_categories"])
+
+    def test_public_list_search_includes_korean_english_synonyms(self):
+        py = self.make_book(code="D-911", title="Python 머신러닝")
+        ko = self.make_book(code="D-912", title="혼자 공부하는 파이썬")
+        self.make_book(code="D-913", title="자바의 정석")
+        self.client.cookies.clear()
+        for q in ("python", "파이썬", "PYTHON"):
+            resp = self.client.get(reverse("books:list"), {"q": q})
+            self.assertEqual({bk.pk for bk in resp.context["books"]}, {py.pk, ko.pk}, q)
+        resp = self.client.get(reverse("books:list"), {"q": "python 혼자"})   # 단어끼리는 AND
+        self.assertEqual([bk.pk for bk in resp.context["books"]], [ko.pk])
+
+    def test_public_list_searches_multiple_codes_in_order(self):
+        # 챗봇 "도서 목록에서 더 보기"(/?q=D-902, D-901): 입력한 코드만, 입력 순서대로
+        a = self.make_book(code="D-901", title="Python 입문")
+        b = self.make_book(code="D-902", title="파이썬 데이터 분석")
+        self.make_book(code="D-903", title="자바 입문")
+        self.make_book(code="D-9010", title="비슷한 코드")   # 부분 일치로 섞이지 않음
+        self.client.cookies.clear()
+        resp = self.client.get(reverse("books:list"), {"q": "D-902, D-901"})
+        self.assertEqual([bk.pk for bk in resp.context["books"]], [b.pk, a.pk])
+        self.assertEqual(resp.context["query"], "D-902, D-901")   # 검색창에 코드가 그대로
+        resp = self.client.get(reverse("books:list"), {"q": "D-901~D-903"})
+        self.assertEqual(len(resp.context["books"]), 3)
 
     def test_stats_api_shape(self):
         self.make_book(title="스프링 부트 핵심")
@@ -253,3 +316,72 @@ class BookManageViewTest(TestCase):
         data = self.client.get(reverse("books:stats_books_api"), {"cat": "웹 개발", "tech": "Spring"}).json()
         self.assertEqual((data["total"], data["books"][0]["title"]), (1, "스프링 부트 핵심"))
         self.assertEqual(self.client.get(reverse("books:stats_books_api"), {"cat": "x", "tech": "y"}).json()["total"], 0)
+
+
+@override_settings(CACHES=LOCMEM)
+class SynonymTest(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.manager, _ = make_discord_user("syn", role=SocialAccount.Role.MANAGER)
+
+    def setUp(self):
+        cache.clear()
+        self.client.cookies[ACCESS_COOKIE] = create_access_token(self.manager)
+        self.model = mock.patch("config.model_server.post", side_effect=_fake_model_server).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def post(self, name, body, *args):
+        import json
+        return self.client.post(reverse(name, args=args), json.dumps(body), content_type="application/json")
+
+    def test_seeded_and_used_by_search(self):
+        from .models import SearchSynonym
+        self.assertTrue(SearchSynonym.objects.filter(source="seed").exists())
+        from .services import search_term_groups
+        self.assertEqual(search_term_groups("celery"), [["celery"]])
+        resp = self.post("books:synonym_save", {"terms": "Celery, 셀러리 , celery"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["group"]["terms"], ["Celery", "셀러리"])
+        self.assertEqual(search_term_groups("celery"), [["celery", "셀러리"]])   # 캐시 무효화 확인
+
+    def test_overlapping_groups_merge(self):
+        from .models import SearchSynonym
+        from .services import save_group
+        a, _ = save_group(["Celery", "셀러리"])
+        b, _ = save_group(["Airflow", "에어플로"])
+        resp = self.post("books:synonym_save", {"id": a.pk, "terms": "Celery, 셀러리, 에어플로"})
+        self.assertEqual(resp.json()["merged"], [b.pk])
+        self.assertFalse(SearchSynonym.objects.filter(pk=b.pk).exists())
+        a.refresh_from_db()
+        self.assertEqual(a.terms, ["Celery", "셀러리", "에어플로", "Airflow"])
+        # 새로 추가했는데 기존 묶음과 겹치면 기존 묶음에 합쳐짐
+        resp = self.post("books:synonym_save", {"terms": "Airflow, 아파치 에어플로우"})
+        self.assertEqual(resp.json()["group"]["id"], a.pk)
+
+    def test_invalid_and_delete(self):
+        self.assertEqual(self.post("books:synonym_save", {"terms": "혼자"}).status_code, 400)
+        from .services import save_group
+        g, _ = save_group(["Celery", "셀러리"])
+        self.assertEqual(self.post("books:synonym_delete", {}, g.pk).json(), {"ok": True})
+        self.assertEqual(self.post("books:synonym_delete", {}, g.pk).status_code, 404)
+
+    def test_suggest_returns_only_new(self):
+        resp = self.post("books:synonym_suggest", {"title": "장고와 셀러리", "description": "Django Celery"})
+        self.assertEqual(resp.json(), {"ok": True, "groups": [["Celery", "셀러리"]]})   # Django는 이미 있음
+        self.assertEqual(self.post("books:synonym_suggest", {"title": ""}).status_code, 400)
+
+    def test_extract_and_save_and_book_groups(self):
+        from .services import extract_and_save, groups_for_text
+        author = Author.objects.create(name="저자")
+        pub = Publisher.objects.create(name="출판사")
+        with mock.patch("books.signals.threading.Thread"):
+            bl = BookList.objects.create(title="장고와 셀러리", author=author, publisher=pub, description="Celery 작업 큐")
+        self.assertEqual(extract_and_save(bl), [["Celery", "셀러리"]])
+        self.assertEqual(extract_and_save(bl), [])   # 두 번째는 새것 없음
+        terms = [g["terms"] for g in groups_for_text("장고와 셀러리 Celery")]
+        self.assertIn(["Celery", "셀러리"], terms)
+        self.assertIn(["Django", "장고"], terms)
+
+    def test_staff_only(self):
+        self.client.cookies.clear()
+        self.assertNotEqual(self.post("books:synonym_save", {"terms": "a, b"}).status_code, 200)

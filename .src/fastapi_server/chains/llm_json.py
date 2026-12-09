@@ -6,6 +6,7 @@ from pathlib import Path
 
 from langchain_core.messages import BaseMessage
 
+import usage
 from llm import get_llm
 
 PROMPTS_DIR = Path(__file__).parent.parent / "prompts"
@@ -48,4 +49,5 @@ def parse_json_object(text: str) -> dict:
 async def invoke_json(role: str, messages: list[BaseMessage]) -> dict:
     llm = get_llm(role).bind(response_format={"type": "json_object"})
     resp = await llm.ainvoke(messages)
+    usage.record(resp)
     return parse_json_object(resp.content if isinstance(resp.content, str) else str(resp.content))

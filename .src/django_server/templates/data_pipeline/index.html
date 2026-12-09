@@ -76,12 +76,71 @@
   </div>
 </div>
 
+<!-- ── 도서 선택 작업 (고른 도서만 처리, 진행은 아래 각 작업 카드에 표시) ── -->
+<div class="pipeline-card" id="selectCard">
+  <h2>도서 선택 작업</h2>
+  <p class="card-desc">
+    도서를 골라 원하는 작업만 실행합니다. 아래 카드의 버튼은 지금처럼 대상 도서 전체를 일괄 처리합니다.
+    분류·임베딩은 도서 소개가 있는 도서만 처리되고, 분류 결과는 해당 카드에서 비교 후 적용합니다.
+  </p>
+
+  <div class="sel-toolbar">
+    <input type="search" id="selQuery" class="sel-input" placeholder="도서명·저자·도서 코드 검색" aria-label="도서 검색">
+    <select id="selStatus" class="sel-select" aria-label="상태 필터">
+      <option value="">전체 상태</option>
+      <option value="uncollected">미수집</option>
+      <option value="no_category">카테고리 미분류</option>
+      <option value="no_difficulty">난이도 미분류</option>
+      <option value="no_embedding">임베딩 누락</option>
+      <option value="no_year">연도 미등록</option>
+    </select>
+    <span class="sel-total">검색 결과 <strong id="selTotal">0</strong>권</span>
+  </div>
+
+  <div class="sel-bar">
+    <span><strong id="selCount">0</strong>권 선택</span>
+    <button type="button" class="btn-sm-syn" id="selAllMatching">검색 결과 전체 선택</button>
+    <button type="button" class="btn-sm-syn" id="selClear" disabled>선택 해제</button>
+    <span class="sel-bar-spacer"></span>
+    <select id="selJob" class="sel-select" aria-label="실행할 작업">
+      <option value="">작업 선택</option>
+      <option value="pipeline">전체 파이프라인</option>
+      <option value="collect">데이터 수집</option>
+      <option value="category">카테고리 분류</option>
+      <option value="classify">난이도 분류</option>
+      <option value="embed">임베딩</option>
+      <option value="year">연도 분류</option>
+      <option value="synonym">검색 동의어 추출</option>
+    </select>
+    <button type="button" class="btn-primary btn-compact" id="selRun" disabled>선택한 도서 실행</button>
+  </div>
+  <p class="sel-msg" id="selMsg" aria-live="polite"></p>
+
+  <div class="sel-table-wrap">
+    <table class="sel-table">
+      <colgroup>
+        <col class="sel-col-check"><col><col class="sel-col-mark"><col class="sel-col-cats">
+        <col class="sel-col-level"><col class="sel-col-mark"><col class="sel-col-year">
+      </colgroup>
+      <thead>
+        <tr>
+          <th class="col-check"><input type="checkbox" id="selCheckAll" aria-label="이 페이지 전체 선택"></th>
+          <th>도서</th><th class="text-center">수집</th><th>카테고리</th>
+          <th class="text-center">난이도</th><th class="text-center">임베딩</th><th class="text-center">연도</th>
+        </tr>
+      </thead>
+      <tbody id="selRows"></tbody>
+    </table>
+  </div>
+  <div class="sel-pager" id="selPager"></div>
+</div>
+
 <!-- ── 전체 데이터 파이프라인 실행 ── -->
-<div class="pipeline-card">
+<div class="pipeline-card" id="pipelineCard">
   <h2>전체 데이터 파이프라인 실행</h2>
 
   <p class="card-desc" id="pipelineDesc">
-    교보문고에서 도서 정보(설명·썸네일·목차)를 수집하고,
+    외부 도서 사이트에서 도서 정보(설명·썸네일·목차)를 수집하고,
     LLM으로 난이도를 분류합니다.
     설명이 없는 <strong>{{ pending }}권</strong>이 대상입니다.
   </p>
@@ -119,12 +178,12 @@
 </div>
 
 <!-- ── 데이터 수집 ── -->
-<div class="pipeline-card">
+<div class="pipeline-card" id="collectCard">
   <h2>데이터 수집</h2>
 
   <p class="card-desc" id="collectDesc">
     설명·썸네일·목차가 없는 <strong>{{ pending }}권</strong>을 대상으로
-    교보문고에서 도서 정보를 수집합니다.
+    외부 도서 사이트에서 도서 정보를 수집합니다.
     분류·임베딩은 실행하지 않으므로 단계적으로 진행할 때 사용하세요.
   </p>
 
@@ -161,7 +220,7 @@
 </div>
 
 <!-- ── 카테고리 분류 ── -->
-<div class="pipeline-card">
+<div class="pipeline-card" id="categoryCard">
   <h2>카테고리 분류</h2>
   <p class="card-desc">
     설명이 있는 전체 도서를 대상으로 LLM이 카테고리를 재분류합니다.
@@ -232,7 +291,7 @@
 </div>
 
 <!-- ── 난이도 분류 ── -->
-<div class="pipeline-card">
+<div class="pipeline-card" id="classifyCard">
   <h2>난이도 분류</h2>
   <p class="card-desc">
     설명이 있는 전체 도서를 대상으로 LLM이 난이도를 재분류합니다.
@@ -303,7 +362,7 @@
 </div>
 
 <!-- ── 임베딩 ── -->
-<div class="pipeline-card">
+<div class="pipeline-card" id="embedCard">
   <h2>임베딩</h2>
   <p class="card-desc">
     설명이 있는 모든 도서의 임베딩을 생성·갱신합니다.
@@ -366,7 +425,7 @@
 </div>
 
 <!-- ── 연도 분류 ── -->
-<div class="pipeline-card">
+<div class="pipeline-card" id="yearCard">
   <h2>연도 분류</h2>
   <p class="card-desc">
     전체 도서의 제목과 설명에서 출판 연도를 자동 추출하여 저장합니다.
@@ -409,24 +468,79 @@
   </div>
 </div>
 
-<!-- ── 교보문고 후보 선택 ── -->
-<div class="pipeline-card">
-  <h2>교보문고 후보 선택</h2>
+<!-- ── 검색 동의어 추출 ── -->
+<div class="pipeline-card" id="synonymCard">
+  <h2>검색 동의어 추출</h2>
   <p class="card-desc">
-    교보문고 수집 파이프라인 실행 후 저장된 후보 목록입니다.
-    도서별로 수집된 후보 중 하나를 선택하면 상세 페이지에서 썸네일·저자·출판사·설명·목차를 수집하여 DB에 덮어씁니다.
-    현재 대기 중: <strong id="kyoboPendingCount">{{ kyobo_pending }}</strong>건
+    도서 소개가 있는 모든 도서에서 AI가 기술 용어의 한·영 표기(Python ↔ 파이썬)를 찾아 동의어 표에 합칩니다.
+    이미 있는 묶음은 건너뛰고 새 표기만 추가합니다. 도서를 추가할 때는 전체 파이프라인에서 자동으로 실행됩니다.
   </p>
 
   <div class="pipeline-controls">
-    <button class="btn-primary" id="btnKyoboLoad">
+    <button class="btn-primary" id="btnSynonym">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M4 7h16M4 12h10M4 17h7"/><path d="M17 14l3 3-3 3"/>
+      </svg>
+      동의어 추출 시작
+    </button>
+    <button class="btn-danger is-hidden" id="btnSynonymStop">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <rect x="3" y="3" width="18" height="18" rx="2"/>
+      </svg>
+      중지
+    </button>
+    <span class="status-badge" id="synonymStatus"></span>
+  </div>
+
+  <div class="progress-wrap is-hidden" id="synonymProgressWrap">
+    <div class="progress-meta">
+      <span id="synonymProgressText">0 / 0</span>
+      <span id="synonymProgressPct">0%</span>
+    </div>
+    <div class="progress-bar-track">
+      <div class="progress-bar-fill" id="synonymProgressBar"></div>
+    </div>
+    <p class="progress-current" id="synonymCurrent"></p>
+  </div>
+  <div class="log-wrap is-hidden" id="synonymLogWrap">
+    <div id="synonymLog"></div>
+  </div>
+</div>
+
+<!-- ── 검색 동의어 표 ── -->
+<div class="pipeline-card">
+  <h2>검색 동의어 표 <span class="card-count"><span id="synonymCount">{{ synonym_groups|length }}</span>묶음</span></h2>
+  <p class="card-desc">
+    도서 목록 검색과 AI 챗봇이 함께 쓰는 한·영 표기 묶음입니다. 쉼표로 구분해 고치고 저장하세요.
+    다른 묶음과 표기가 겹치면 하나로 합쳐집니다. 챗봇에는 1분 안에 반영됩니다.
+  </p>
+  {{ synonym_groups|json_script:"synonym-groups" }}
+  <div data-synonym-editor data-filter
+       data-groups="synonym-groups"
+       data-count="synonymCount"
+       data-csrf="{{ csrf_token }}"
+       data-save-url="{% url 'books:synonym_save' %}"
+       data-delete-url="{% url 'books:synonym_delete' 0 %}"></div>
+</div>
+
+<!-- ── 수집 후보 선택 ── -->
+<div class="pipeline-card">
+  <h2>수집 후보 선택</h2>
+  <p class="card-desc">
+    외부 도서 수집 파이프라인 실행 후 저장된 후보 목록입니다.
+    도서별로 수집된 후보 중 하나를 선택하면 상세 페이지에서 썸네일·저자·출판사·설명·목차를 수집하여 DB에 덮어씁니다.
+    현재 대기 중: <strong id="scrapPendingCount">{{ scrap_pending }}</strong>건
+  </p>
+
+  <div class="pipeline-controls">
+    <button class="btn-primary" id="btnScrapLoad">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <polyline points="1 4 1 10 7 10"/><polyline points="23 20 23 14 17 14"/>
         <path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"/>
       </svg>
       후보 목록 불러오기
     </button>
-    <button class="btn-danger" id="btnKyoboReset">
+    <button class="btn-danger" id="btnScrapReset">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/>
         <path d="M9 6V4h6v2"/>
@@ -435,8 +549,8 @@
     </button>
   </div>
 
-  <div id="kyoboCandidateWrap" class="kyobo-wrap is-hidden">
-    <div id="kyoboCandidateList"></div>
+  <div id="scrapCandidateWrap" class="scrap-wrap is-hidden">
+    <div id="scrapCandidateList"></div>
   </div>
 </div>
 
@@ -516,9 +630,13 @@
      data-sync-thumbnails-url="{% url 'books:sync_thumbnails' %}"
      data-thumb-scan-url="{% url 'pipeline:thumbnails_scan' %}"
      data-thumb-clean-url="{% url 'pipeline:thumbnails_clean' %}"
-     data-kyobo-candidates-url="{% url 'pipeline:kyobo_candidates' %}"
-     data-kyobo-apply-url="{% url 'pipeline:kyobo_apply' %}"
-     data-kyobo-dismiss-url="{% url 'pipeline:kyobo_dismiss' %}"
-     data-kyobo-reset-url="{% url 'pipeline:kyobo_reset' %}"></div>
+     data-scrap-candidates-url="{% url 'pipeline:scrap_candidates' %}"
+     data-scrap-apply-url="{% url 'pipeline:scrap_apply' %}"
+     data-scrap-dismiss-url="{% url 'pipeline:scrap_dismiss' %}"
+     data-scrap-reset-url="{% url 'pipeline:scrap_reset' %}"
+     data-synonym-run-url="{% url 'pipeline:synonym_run' %}"
+     data-synonym-stream-url="{% url 'pipeline:synonym_stream' '00000000-0000-0000-0000-000000000000' %}"
+     data-select-books-url="{% url 'pipeline:select_books' %}"></div>
 <script src="{% static 'js/pipeline.js' %}"></script>
+<script src="{% static 'js/synonym_editor.js' %}"></script>
 {% endblock %}

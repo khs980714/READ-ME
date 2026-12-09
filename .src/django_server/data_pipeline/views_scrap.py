@@ -1,9 +1,9 @@
-"""파이프라인 페이지의 교보문고 후보 · 썸네일 정리 AJAX.
+"""파이프라인 페이지의 수집 후보 · 썸네일 정리 AJAX.
 
-- POST candidates/search/   교보문고 도서 후보 검색 (전체 파이프라인의 candidates 이벤트 → 선택)
+- POST candidates/search/   외부 도서 사이트 도서 후보 검색 (전체 파이프라인의 candidates 이벤트 → 선택)
 - POST candidates/apply/    선택 후보의 소개·목차·썸네일 저장
-- GET  kyobo/candidates/    저장된 교보문고 후보 목록 (kyobo 작업 결과)
-- POST kyobo/apply|dismiss|reset/
+- GET  scrap/candidates/    저장된 수집 후보 목록 (scrap 작업 결과)
+- POST scrap/apply|dismiss|reset/
 - GET  thumbnails/scan/  ·  POST thumbnails/clean/   미사용 썸네일 파일 정리
 """
 
@@ -16,20 +16,20 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 
 from accounts.roles import manager_required
-from books.models import Author, BookList, KyoboCandidate, Publisher
-from books.services import fetch_kyobo_book_detail, fetch_kyobo_candidates, refresh_embedding, save_thumbnail
+from books.models import Author, BookList, ScrapCandidate, Publisher
+from books.services import fetch_scrap_book_detail, fetch_scrap_candidates, refresh_embedding, save_thumbnail
 
 from .stats import invalidate_pipeline_stats
 
 logger = logging.getLogger(__name__)
 
 
-# ── 도서 후보 선택 (교보문고) ──────────────────────────────────
+# ── 도서 후보 선택 (외부 도서 사이트) ──────────────────────────────────
 
 @manager_required
 @require_POST
 def search_book_candidates(request):
-    """특정 book_list의 교보문고 후보 도서 목록 반환 (AJAX)."""
+    """특정 book_list의 수집 후보 도서 목록 반환 (AJAX)."""
     try:
         body = json.loads(request.body or "{}")
     except Exception:
@@ -41,7 +41,7 @@ def search_book_candidates(request):
 
     try:
         bl = BookList.objects.get(pk=book_list_id)
-        candidates = fetch_kyobo_candidates(bl.title, max_results=5)
+        candidates = fetch_scrap_candidates(bl.title, max_results=5)
         return JsonResponse({"candidates": candidates})
     except BookList.DoesNotExist:
         return JsonResponse({"error": "도서 없음"}, status=404)
@@ -52,7 +52,7 @@ def search_book_candidates(request):
 @manager_required
 @require_POST
 def apply_book_candidate(request):
-    """선택한 교보문고 후보 도서 정보를 BookList에 저장 (AJAX)."""
+    """선택한 수집 후보 도서 정보를 BookList에 저장 (AJAX)."""
     try:
         body = json.loads(request.body or "{}")
     except Exception:
@@ -65,9 +65,9 @@ def apply_book_candidate(request):
 
     try:
         bl = BookList.objects.get(pk=book_list_id)
-        info = fetch_kyobo_book_detail(href)
+        info = fetch_scrap_book_detail(href)
         if not info:
-            return JsonResponse({"error": "교보문고에서 도서 정보를 가져올 수 없습니다."}, status=404)
+            return JsonResponse({"error": "외부 도서 사이트에서 도서 정보를 가져올 수 없습니다."}, status=404)
 
         update_fields = []
         if info.get("thumbnail_url"):
@@ -96,13 +96,13 @@ def apply_book_candidate(request):
         return JsonResponse({"error": str(exc)}, status=500)
 
 
-# ── 교보문고 후보 관리 ────────────────────────────────────────
+# ── 수집 후보 관리 ────────────────────────────────────────
 
 @manager_required
-def get_kyobo_candidates(request):
-    """저장된 교보문고 후보 목록을 book_list 단위로 반환."""
+def get_scrap_candidates(request):
+    """저장된 수집 후보 목록을 book_list 단위로 반환."""
     raw = (
-        KyoboCandidate.objects
+        ScrapCandidate.objects
         .select_related("book_list__author")
         .order_by("book_list__title", "created_at")
     )
@@ -132,8 +132,8 @@ def get_kyobo_candidates(request):
 
 @manager_required
 @require_POST
-def apply_kyobo_candidate(request):
-    """선택한 교보문고 후보의 상세 페이지를 수집하여 BookList에 덮어씁니다 (2-3).
+def apply_scrap_candidate(request):
+    """선택한 수집 후보의 상세 페이지를 수집하여 BookList에 덮어씁니다 (2-3).
     후보 적용 후 해당 book_list의 후보 전체 삭제 (2-4).
     """
     body = json.loads(request.body or "{}")
@@ -147,9 +147,9 @@ def apply_kyobo_candidate(request):
     except BookList.DoesNotExist:
         return JsonResponse({"error": "도서 없음"}, status=404)
 
-    info = fetch_kyobo_book_detail(href)
+    info = fetch_scrap_book_detail(href)
     if not info:
-        return JsonResponse({"error": "교보문고 상세 수집 실패"}, status=500)
+        return JsonResponse({"error": "외부 도서 사이트 상세 수집 실패"}, status=500)
 
     update_fields = []
 
@@ -205,7 +205,7 @@ def apply_kyobo_candidate(request):
         threading.Thread(target=refresh_embedding, args=(bl,), daemon=True).start()
 
     # 해당 book_list 후보 전체 삭제 (2-4)
-    KyoboCandidate.objects.filter(book_list=bl).delete()
+    ScrapCandidate.objects.filter(book_list=bl).delete()
     invalidate_pipeline_stats()
 
     return JsonResponse({"ok": True, "updated_fields": update_fields})
@@ -213,23 +213,23 @@ def apply_kyobo_candidate(request):
 
 @manager_required
 @require_POST
-def dismiss_kyobo_candidates(request):
-    """해당 book_list의 교보문고 후보를 적용 없이 삭제합니다."""
+def dismiss_scrap_candidates(request):
+    """해당 book_list의 수집 후보를 적용 없이 삭제합니다."""
     body = json.loads(request.body or "{}")
     book_list_id = body.get("book_list_id")
     if not book_list_id:
         return JsonResponse({"error": "book_list_id 필요"}, status=400)
 
-    deleted, _ = KyoboCandidate.objects.filter(book_list_id=book_list_id).delete()
+    deleted, _ = ScrapCandidate.objects.filter(book_list_id=book_list_id).delete()
     invalidate_pipeline_stats()
     return JsonResponse({"ok": True, "deleted": deleted})
 
 
 @manager_required
 @require_POST
-def reset_kyobo_candidates(request):
-    """수집된 교보문고 후보 전체를 초기화합니다."""
-    deleted, _ = KyoboCandidate.objects.all().delete()
+def reset_scrap_candidates(request):
+    """수집된 수집 후보 전체를 초기화합니다."""
+    deleted, _ = ScrapCandidate.objects.all().delete()
     invalidate_pipeline_stats()
     return JsonResponse({"ok": True, "deleted": deleted})
 

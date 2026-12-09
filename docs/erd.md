@@ -63,7 +63,7 @@ erDiagram
         timestamptz created_at
         timestamptz updated_at
     }
-    kyobo_candidates {
+    scrap_candidates {
         bigint id PK
         varchar title
         varchar subtitle
@@ -123,6 +123,15 @@ erDiagram
         bigint book_id FK
         bigint message_id FK
     }
+    chat_usage {
+        bigint id PK
+        date date
+        int requests
+        bigint input_tokens
+        bigint output_tokens
+        timestamptz updated_at
+        int user_id FK
+    }
 
     %% ── 관계 ──
     authors ||--o{ book_list : "저자"
@@ -131,13 +140,14 @@ erDiagram
     book_list ||--o{ book_list_categories : ""
     categories ||--o{ book_list_categories : ""
     book_list ||--o| book_embeddings : "임베딩 1:1"
-    book_list ||--o{ kyobo_candidates : "교보 후보"
+    book_list ||--o{ scrap_candidates : "수집 후보"
     auth_user ||--o{ user_social_accounts : "Discord"
     courses ||--o{ user_social_accounts : "교육과정"
     auth_user ||--o{ chat_sessions : "로그인 소유자"
     chat_sessions ||--o{ chat_messages : ""
     chat_messages ||--o{ chat_recommendations : ""
     books ||--o{ chat_recommendations : "추천 도서"
+    auth_user ||--o{ chat_usage : "챗봇 사용량"
 ```
 
 ## 관계 요약
@@ -147,7 +157,7 @@ erDiagram
 | `book_list` 1 : N `books` | 같은 책의 여러 도서 코드(D-001…)를 하나의 도서 정보로 묶음 |
 | `book_list` N : M `categories` | `book_list_categories` (LLM 분류 1~3개) |
 | `book_list` 1 : 1 `book_embeddings` | 임베딩은 도서 정보 단위 (Django에서 CASCADE) |
-| `book_list` 1 : N `kyobo_candidates` | 교보문고 검색 후보 (선택·건너뜀 시 삭제) |
+| `book_list` 1 : N `scrap_candidates` | 외부 도서 사이트 검색 후보 (선택·건너뜀 시 삭제) |
 | `auth_user` 1 : 1 `user_social_accounts` | Discord 계정 · 역할 · 교육과정 · 기수 |
 | `chat_sessions` → `auth_user` 또는 `anon_key` | 소유자 (로그인 / 비로그인 쿠키) |
 | `chat_messages` 1 : N `chat_recommendations` → `books` | 응답에서 추천한 도서 (도서 코드 단위, 대표 코드 1개) |

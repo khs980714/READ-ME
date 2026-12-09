@@ -3,7 +3,11 @@
 삭제·비활성된 책을 가리키는 카드는 뺍니다. 도서 표시 값은 books.services.book_cards_payload.
 """
 
-from books.services import book_cards_payload
+from urllib.parse import quote
+
+from django.urls import reverse
+
+from books.services import book_cards_payload, book_list_codes_query
 
 
 def collect_book_ids(node) -> set[int]:
@@ -50,5 +54,21 @@ def enrich_envelope(envelope: dict, books: dict[int, dict] | None = None) -> dic
         "schema_version": envelope.get("schema_version", ""),
         "intent": envelope.get("intent", ""),
         "format": envelope.get("format", ""),
-        "blocks": attach_books(blocks, books),
+        "blocks": [_more_link(b) for b in attach_books(blocks, books)],
     }
+
+
+def _more_link(block):
+    """book_table의 more_ids → "도서 목록에서 더 보기" 링크 (/?q=D-021~D-023, D-090).
+
+    도서 목록 검색창에 도서 코드가 채워진 채 그 코드들로 조회됩니다 (books.views.book_list).
+    """
+    if not (isinstance(block, dict) and block.get("type") == "book_table"):
+        return block
+    ids = [i for i in block.get("more_ids") or [] if isinstance(i, int)]
+    if ids:
+        query = book_list_codes_query(ids)
+        block = {k: v for k, v in block.items() if k != "more_ids"}
+        if query:
+            block["more_url"] = f"{reverse('books:list')}?q={quote(query)}"
+    return block

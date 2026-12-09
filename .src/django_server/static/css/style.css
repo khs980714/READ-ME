@@ -724,3 +724,47 @@ button { cursor: pointer; font-family: inherit; }
 /* 줄바꿈이 일어난 상태(base.html 스크립트가 .is-wrapped 부여): 메뉴 줄·로그인 줄 모두 가운데 정렬 */
 .navbar-inner.is-wrapped { justify-content: center; }
 .navbar-inner.is-wrapped .nav-right { margin-left: 0; justify-content: center; }
+
+/* ── 검색 동의어 편집 위젯 (static/js/synonym_editor.js · 도서 수정 / 데이터 관리) ── */
+.syn-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.syn-add { display: flex; gap: 6px; flex: 1 1 320px; min-width: 0; }
+.syn-input {
+  flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1.5px solid var(--border); border-radius: 8px;
+  font: inherit; font-size: 0.86rem; background: var(--bg); color: var(--text); outline: none;
+}
+.syn-input:focus { border-color: var(--primary); background: #fff; }
+.syn-filter { flex: 0 1 200px; }
+.syn-status { font-size: 0.8rem; color: var(--text-muted); }
+.syn-status.is-error { color: var(--red); }
+.syn-list { display: flex; flex-direction: column; gap: 6px; max-height: 420px; overflow-y: auto; }
+.syn-row { display: flex; align-items: center; gap: 6px; }
+.syn-row[hidden] { display: none; }
+.syn-source {
+  flex-shrink: 0; font-size: 0.7rem; font-weight: 700; border-radius: 10px; padding: 1px 8px;
+  background: var(--bg); color: var(--text-muted);
+}
+.syn-source--ai { background: var(--primary-light); color: var(--primary); }
+.syn-source--manual { background: #e9f7ef; color: #1e7a4b; }
+.syn-empty { font-size: 0.84rem; color: var(--text-muted); margin: 4px 0; }
+.syn-empty[hidden] { display: none; }
+.syn-suggest {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px;
+  padding: 10px 12px; border-radius: 8px; background: var(--primary-light);
+}
+.syn-suggest[hidden] { display: none; }
+.syn-suggest-title { width: 100%; margin: 0 0 2px; font-size: 0.8rem; font-weight: 700; color: var(--primary-dark); }
+.syn-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border-radius: 16px;
+  background: var(--surface); border: 1px solid #d9d2f5; font-size: 0.84rem;
+}
+.btn-sm-syn {
+  flex-shrink: 0; height: 32px; padding: 0 12px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+  font: inherit; font-size: 0.8rem; font-weight: 600;
+  background: transparent; color: var(--text-sub); border: 1.5px solid var(--border);
+}
+.btn-sm-syn:hover:not(:disabled) { background: var(--bg); }
+.btn-sm-syn:disabled { opacity: .5; cursor: wait; }
+.btn-sm-syn--primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.btn-sm-syn--primary:hover:not(:disabled) { background: var(--primary-dark); }
+.btn-sm-syn--danger { color: var(--red); border-color: rgba(229,62,62,.35); }
+.syn-chip .btn-sm-syn { height: 26px; padding: 0 10px; border-radius: 13px; }

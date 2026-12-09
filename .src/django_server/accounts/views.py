@@ -4,13 +4,15 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import authenticate
+from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth import logout as auth_logout
 from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
+
+from chat import usage as chat_usage
 
 from . import roles, services
 from .tokens import (
@@ -210,6 +212,33 @@ def course_manage(request):
         "course_count": sum(1 for c, _, _ in overview if not c.is_system),
         "unassigned_count": SocialAccount.objects.filter(
             provider=SocialAccount.Provider.DISCORD, course__isnull=True).count(),
+    })
+
+
+# ── AI 챗봇 사용량 (관리자 전용) ───────────────────────────────
+
+@roles.admin_required
+def usage_manage(request):
+    """개인별 챗봇 LLM 토큰 사용량 (기간 필터). 집계는 chat/usage.py."""
+    period = request.GET.get("period", chat_usage.DEFAULT_PERIOD)
+    if period not in chat_usage.PERIODS:
+        period = chat_usage.DEFAULT_PERIOD
+    data = chat_usage.summary(period)
+
+    user_ids = [r["user"] for r in data["rows"]]
+    socials = {
+        s.user_id: s for s in SocialAccount.objects.filter(
+            user_id__in=user_ids, provider=SocialAccount.Provider.DISCORD).select_related("course")
+    }
+    users = get_user_model().objects.in_bulk(user_ids)
+    for r in data["rows"]:
+        r["account"] = socials.get(r["user"])
+        r["django_user"] = users.get(r["user"])
+    return render(request, "accounts/usage.html", {
+        **data,
+        "period": period,
+        "periods": [(k, label) for k, (label, _) in chat_usage.PERIODS.items()],
+        "period_label": chat_usage.PERIODS[period][0],
     })
 
 

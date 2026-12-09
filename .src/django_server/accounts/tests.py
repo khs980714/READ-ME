@@ -10,6 +10,9 @@ from urllib.parse import parse_qs, urlsplit
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
+
+from chat.models import ChatUsage
 
 from . import services
 from .models import Course, SocialAccount
@@ -68,6 +71,7 @@ class AuthTestCase(TestCase):
 class RoleAccessTest(AuthTestCase):
     MEMBERS = reverse("accounts:manage")
     STATS = reverse("books:stats")
+    USAGE = reverse("accounts:usage")
 
     def test_anonymous(self):
         self.assertAllowed(HOME)
@@ -84,11 +88,30 @@ class RoleAccessTest(AuthTestCase):
         self.login_discord(self.manager)
         self.assertAllowed(self.STATS)
         self.assertDenied(self.MEMBERS)
+        self.assertDenied(self.USAGE)
 
     def test_admin(self):
         self.login_admin()
         self.assertAllowed(self.STATS)
         self.assertAllowed(self.MEMBERS)
+        self.assertAllowed(self.USAGE)
+
+    def test_usage_page_lists_users_by_tokens_with_period(self):
+        today = timezone.localdate()
+        ChatUsage.objects.create(user=self.student, date=today, requests=3, input_tokens=900, output_tokens=100)
+        ChatUsage.objects.create(user=self.manager, date=today, requests=1, input_tokens=5000, output_tokens=500)
+        ChatUsage.objects.create(user=self.student, date=today - timedelta(days=60), requests=9,
+                                 input_tokens=99000, output_tokens=1000)
+        ChatUsage.objects.create(user=None, date=today, requests=2, input_tokens=10, output_tokens=5)
+        self.login_admin()
+        resp = self.client.get(self.USAGE)   # 기본 최근 30일
+        self.assertEqual([r["account"].pk for r in resp.context["rows"]], [self.manager_acc.pk, self.student_acc.pk])
+        self.assertEqual(resp.context["rows"][1]["total_tokens"], 1000)
+        self.assertEqual(resp.context["anon"]["requests"], 2)
+        self.assertEqual(resp.context["totals"]["total_tokens"], 6515)
+        resp = self.client.get(self.USAGE, {"period": "all"})
+        self.assertEqual(resp.context["rows"][0]["account"].pk, self.student_acc.pk)
+        self.assertContains(resp, "101,000")
 
     def test_admin_token_is_bound_to_its_discord_user(self):
         # boss에게 발급한 관리자 토큰을 다른 Discord 사용자(stu)의 쿠키에 붙여도 무효

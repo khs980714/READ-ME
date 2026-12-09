@@ -36,7 +36,7 @@ docker exec read-me-backend-1 python manage.py reembed_books
 docker exec read-me-backend-1 python manage.py test chat --keepdb
 docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_blocks
 
-# 도서 데이터 수집 (교보문고 → LLM → 임베딩) — 관리자 웹 UI(/pipeline/) 또는 run_pipeline 커맨드로 실행
+# 도서 데이터 수집 (외부 도서 사이트 → LLM → 임베딩) — 관리자 웹 UI(/pipeline/) 또는 run_pipeline 커맨드로 실행
 ```
 
 ---
@@ -67,14 +67,18 @@ docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_block
 - **질문 분류 유형**: `keyword_search` / `specific_search` / `goal_oriented` / `career_certification` / `level_based` / `book_detail` / `toc_lookup` / `compare` / `out_of_scope` (분석기 `chains/query_analyzer.py`)
 - **응답 = 블록 JSON**: LLM은 `book_list_id`만 고르고 도서 표시 값은 Django(`books.services.book_cards_payload`)가 채움. 양식 추가 시 `schemas/blocks.py` · `formats/registry.py` · `prompts/composer/formats/*.md` · `static/js/chatbot_blocks.js` 네 곳을 함께 수정 (설계: `docs/chatbot-design.md`)
 - **추천 카드**: 최대 3권 노출, 초과분은 "더보기" 모달. 모바일도 동일.
-- **데이터 수집 파이프라인**: 교보문고 스크래핑 → LLM 난이도 분류 → 임베딩 생성. Naver API 미사용.
+- **데이터 수집 파이프라인**: 외부 도서 사이트 스크래핑 → LLM 난이도 분류 → 임베딩 생성. Naver API 미사용.
 - **도메인 상수 기준**: 난이도·카테고리·intent는 FastAPI `constants.py`, Django `BookList.Difficulty` · DB `categories` 테이블 · `ChatMessage.QuestionType`. 바꿀 때 양쪽을 함께 수정 (FastAPI 시작 시 카테고리 불일치 경고). 프런트 JS는 하드코딩하지 말고 `json_script`(`difficulty-order`)로 받음
+
+- **검색 동의어(한·영 표기)**: DB `search_synonyms` 한 곳 (도서 수정 화면·데이터 관리 화면에서 편집, 도서 추가·제목/소개 수정 시 AI가 자동 추출). Django `books/services/synonyms.py`, FastAPI `chains/keywords.py`는 1분 캐시로 읽고 DB 실패 시 내장 `_GROUPS` 사용
+- **AI 챗봇 통계**: 질문마다 `chat_query_stats`에 분석값(유형·주제·카테고리·난이도·추천 도서)과 질문 당시 그룹(역할·교육과정·기수)만 저장 — 세션과 FK 없음, 채팅 삭제해도 남음. 화면: 통계 페이지 "AI 챗봇 통계" (기간·그룹 필터)
+- **수집 대상 사이트**: 도메인은 코드에 두지 않고 `.env` `BOOK_SCRAP_DOMAIN` (`books/services/book_scrap.py`)
 
 ---
 
 ## 코딩 컨벤션
 
-- 도서 비즈니스 로직 → `books/services/` 패키지 (kyobo·enrich·codes 등 하위 모듈, `from books.services import X`로 사용)
+- 도서 비즈니스 로직 → `books/services/` 패키지 (book_scrap·enrich·codes 등 하위 모듈, `from books.services import X`로 사용)
 - LangChain 체인 → `.src/fastapi_server/chains/` (라우터에는 체인 호출만)
 - DB 마이그레이션은 항상 리뷰 후 적용
 

@@ -1,7 +1,9 @@
 /* 데이터 관리 페이지 (templates/data_pipeline/index.html)
  *
- * 작업 7종(전체 파이프라인·수집·카테고리·난이도·임베딩·연도·교보)은 createStreamHandler 하나로 처리:
+ * 작업 8종(전체 파이프라인·수집·카테고리·난이도·임베딩·연도·동의어·수집 후보)은 createStreamHandler 하나로 처리:
  *   run(POST) → job_id → EventSource(stream) → start/progress/log/... → complete|preview|cancelled|fatal
+ * 각 작업 카드 버튼은 일괄 실행, "도서 선택 작업" 카드는 같은 핸들러를 runSelected(ids)로 불러
+ * 고른 도서만 처리 (진행 상황은 해당 작업 카드에 표시).
  * SSE 이벤트 형식은 data_pipeline/workers.py 상단 주석 참고.
  */
 (function () {
@@ -31,10 +33,14 @@ const COLLECT_STREAM         = baseOf(CFG.collectStreamUrl);
 const SYNC_THUMBNAILS_URL    = CFG.syncThumbnailsUrl;
 const THUMB_SCAN_URL         = CFG.thumbScanUrl;
 const THUMB_CLEAN_URL        = CFG.thumbCleanUrl;
-const KYOBO_CANDIDATES_URL   = CFG.kyoboCandidatesUrl;
-const KYOBO_APPLY_URL        = CFG.kyoboApplyUrl;
-const KYOBO_DISMISS_URL      = CFG.kyoboDismissUrl;
-const KYOBO_RESET_URL        = CFG.kyoboResetUrl;
+const SCRAP_CANDIDATES_URL   = CFG.scrapCandidatesUrl;
+const SCRAP_APPLY_URL        = CFG.scrapApplyUrl;
+const SCRAP_DISMISS_URL      = CFG.scrapDismissUrl;
+const SCRAP_RESET_URL        = CFG.scrapResetUrl;
+const SYNONYM_RUN_URL        = CFG.synonymRunUrl;
+const SYNONYM_STREAM         = baseOf(CFG.synonymStreamUrl);
+const SELECT_BOOKS_URL       = CFG.selectBooksUrl;
+const JOB_HANDLERS = {};     // job 이름 → createStreamHandler 결과 (도서 선택 작업이 사용)
 
 // 난이도 순서는 서버(BookList.Difficulty)가 내려줌 → 색은 순서별 클래스(level-0…, pipeline.css)
 const LEVELS = JSON.parse(document.getElementById("difficulty-order").textContent);
@@ -202,29 +208,29 @@ function openCandidateModal(bookListId, title, candidates) {
   overlay.style.display = "flex";
 }
 
-// ── 교보문고 후보 선택 카드 ───────────────────────────────────
+// ── 수집 후보 선택 카드 ───────────────────────────────────
 (function () {
-  const btnLoad   = document.getElementById("btnKyoboLoad");
-  const btnReset  = document.getElementById("btnKyoboReset");
-  const wrap      = document.getElementById("kyoboCandidateWrap");
-  const listEl    = document.getElementById("kyoboCandidateList");
-  const countEl   = document.getElementById("kyoboPendingCount");
+  const btnLoad   = document.getElementById("btnScrapLoad");
+  const btnReset  = document.getElementById("btnScrapReset");
+  const wrap      = document.getElementById("scrapCandidateWrap");
+  const listEl    = document.getElementById("scrapCandidateList");
+  const countEl   = document.getElementById("scrapPendingCount");
 
   btnLoad.addEventListener("click", loadCandidates);
 
   btnReset.addEventListener("click", async () => {
     const cur = parseInt(countEl.textContent || "0");
-    if (!confirm(`수집된 교보문고 후보 전체(${cur}건)를 초기화합니다.\n다음 파이프라인 실행 시 처음부터 다시 수집합니다.\n계속하겠습니까?`)) return;
+    if (!confirm(`수집된 수집 후보 전체(${cur}건)를 초기화합니다.\n다음 파이프라인 실행 시 처음부터 다시 수집합니다.\n계속하겠습니까?`)) return;
     btnReset.disabled = true;
     try {
-      const res  = await fetch(KYOBO_RESET_URL, {
+      const res  = await fetch(SCRAP_RESET_URL, {
         method: "POST",
         headers: { "X-CSRFToken": CSRF_TOKEN },
       });
       const data = await res.json();
       if (data.ok) {
         countEl.textContent = "0";
-        listEl.innerHTML = '<p class="kyobo-empty">초기화 완료. 대기 중인 후보가 없습니다.</p>';
+        listEl.innerHTML = '<p class="scrap-empty">초기화 완료. 대기 중인 후보가 없습니다.</p>';
         wrap.style.display = "block";
       } else {
         alert("초기화 실패: " + (data.error || "알 수 없는 오류"));
@@ -240,7 +246,7 @@ function openCandidateModal(bookListId, title, candidates) {
     btnLoad.disabled = true;
     btnLoad.textContent = "불러오는 중...";
     try {
-      const res  = await fetch(KYOBO_CANDIDATES_URL);
+      const res  = await fetch(SCRAP_CANDIDATES_URL);
       const data = await res.json();
       renderGroups(data.groups || []);
       wrap.style.display = "block";
@@ -255,7 +261,7 @@ function openCandidateModal(bookListId, title, candidates) {
   function renderGroups(groups) {
     listEl.innerHTML = "";
     if (!groups.length) {
-      listEl.innerHTML = '<p class="kyobo-empty">대기 중인 후보가 없습니다.</p>';
+      listEl.innerHTML = '<p class="scrap-empty">대기 중인 후보가 없습니다.</p>';
       countEl.textContent = "0";
       return;
     }
@@ -266,18 +272,18 @@ function openCandidateModal(bookListId, title, candidates) {
   function buildGroupEl(g) {
     const wrap = document.createElement("div");
     wrap.dataset.bookListId = g.book_list_id;
-    wrap.className = "kyobo-group";
+    wrap.className = "scrap-group";
 
     // 헤더
     const header = document.createElement("div");
-    header.className = "kyobo-group-header";
+    header.className = "scrap-group-header";
     header.innerHTML = `
       <div>
-        <span class="kyobo-group-title">${escHtml(g.book_title)}</span>
-        <span class="kyobo-group-codes">${g.book_codes.map(c => escHtml(c)).join(", ")}</span>
+        <span class="scrap-group-title">${escHtml(g.book_title)}</span>
+        <span class="scrap-group-codes">${g.book_codes.map(c => escHtml(c)).join(", ")}</span>
       </div>`;
     const dismissBtn = document.createElement("button");
-    dismissBtn.className = "btn-ghost kyobo-dismiss";
+    dismissBtn.className = "btn-ghost scrap-dismiss";
     dismissBtn.textContent = "건너뜀";
     dismissBtn.addEventListener("click", () => dismiss(g.book_list_id, wrap));
     header.appendChild(dismissBtn);
@@ -286,15 +292,15 @@ function openCandidateModal(bookListId, title, candidates) {
     // 후보 목록
     g.candidates.forEach(c => {
       const row = document.createElement("div");
-      row.className = "kyobo-row";
+      row.className = "scrap-row";
       row.innerHTML = `
-        <div class="kyobo-row-info">
-          <a href="${escHtml(c.href)}" target="_blank" rel="noopener noreferrer" class="kyobo-row-link">${escHtml(c.title)}</a>
-          ${c.subtitle    ? `<span class="kyobo-row-sub">${escHtml(c.subtitle)}</span>` : ""}
+        <div class="scrap-row-info">
+          <a href="${escHtml(c.href)}" target="_blank" rel="noopener noreferrer" class="scrap-row-link">${escHtml(c.title)}</a>
+          ${c.subtitle    ? `<span class="scrap-row-sub">${escHtml(c.subtitle)}</span>` : ""}
           ${c.edition_info ? `<span class="edition-tag">${escHtml(c.edition_info)}</span>` : ""}
         </div>`;
       const selectBtn = document.createElement("button");
-      selectBtn.className = "btn-primary kyobo-select";
+      selectBtn.className = "btn-primary scrap-select";
       selectBtn.textContent = "선택";
       selectBtn.addEventListener("click", () => apply(g.book_list_id, c.href, c.title, wrap, selectBtn));
       row.appendChild(selectBtn);
@@ -317,9 +323,9 @@ function openCandidateModal(bookListId, title, candidates) {
     const msg = groupEl.querySelector(".group-msg");
     msg.style.display = "block";
     setTone(msg, "muted");
-    msg.textContent = "교보문고 상세 페이지 수집 중...";
+    msg.textContent = "외부 도서 사이트 상세 페이지 수집 중...";
     try {
-      const res  = await fetch(KYOBO_APPLY_URL, {
+      const res  = await fetch(SCRAP_APPLY_URL, {
         method: "POST",
         headers: { "X-CSRFToken": CSRF_TOKEN, "Content-Type": "application/json" },
         body: JSON.stringify({ book_list_id: bookListId, href }),
@@ -346,7 +352,7 @@ function openCandidateModal(bookListId, title, candidates) {
 
   async function dismiss(bookListId, groupEl) {
     try {
-      await fetch(KYOBO_DISMISS_URL, {
+      await fetch(SCRAP_DISMISS_URL, {
         method: "POST",
         headers: { "X-CSRFToken": CSRF_TOKEN, "Content-Type": "application/json" },
         body: JSON.stringify({ book_list_id: bookListId }),
@@ -489,6 +495,8 @@ function createStreamHandler({ runUrl, streamBase, btn, stopBtn, statusBadge,
     if (stopBtn) stopBtn.style.display = running ? "inline-flex" : "none";
   }
 
+  let selectedIds = null;     // runSelected로 시작하면 이번 실행(재시도 포함)에만 book_list_ids를 보냄
+
   async function doRun(force = false) {
     setRunning(true);
     logContainer.innerHTML = "";
@@ -505,7 +513,9 @@ function createStreamHandler({ runUrl, streamBase, btn, stopBtn, statusBadge,
       const res = await fetch(effectiveRunUrl, {
         method: "POST",
         headers: { "X-CSRFToken": CSRF_TOKEN, "Content-Type": "application/json" },
-        body: JSON.stringify(Object.assign({}, typeof extraBody === "function" ? extraBody() : (extraBody || {}), force ? { force: true } : {})),
+        body: JSON.stringify(Object.assign({}, typeof extraBody === "function" ? extraBody() : (extraBody || {}),
+                                           force ? { force: true } : {},
+                                           selectedIds ? { book_list_ids: selectedIds } : {})),
       });
       const data = await res.json();
       if (res.status === 409) {
@@ -530,7 +540,7 @@ function createStreamHandler({ runUrl, streamBase, btn, stopBtn, statusBadge,
     }
   }
 
-  btn.addEventListener("click", () => { if (!btn.disabled) doRun(); });
+  btn.addEventListener("click", () => { if (!btn.disabled) { selectedIds = null; doRun(); } });
 
   if (stopBtn) {
     stopBtn.addEventListener("click", async () => {
@@ -633,6 +643,16 @@ function createStreamHandler({ runUrl, streamBase, btn, stopBtn, statusBadge,
       currentJobId = null;
     };
   }
+
+  return {
+    get running() { return btn.disabled; },
+    runSelected(ids) {
+      if (btn.disabled) return false;
+      selectedIds = ids;
+      doRun();
+      return true;
+    },
+  };
 }
 
 // ── 분류 결과 비교표 (난이도·카테고리 공용) ────────────────────
@@ -770,13 +790,13 @@ function jobElements(prefix) {
 }
 
 // ── 파이프라인 섹션 ──────────────────────────────────────────
-createStreamHandler({
+JOB_HANDLERS.pipeline = createStreamHandler({
   ...jobElements("pipeline"),
   runUrl: PIPELINE_RUN_URL, streamBase: PIPELINE_STREAM, startLabel: "파이프라인",
 });
 
 // ── 임베딩 섹션 ──────────────────────────────────────────────
-createStreamHandler({
+JOB_HANDLERS.embed = createStreamHandler({
   ...jobElements("embed"),
   runUrl: EMBED_RUN_URL, streamBase: EMBED_STREAM, startLabel: "임베딩",
 });
@@ -794,7 +814,7 @@ createStreamHandler({
           → ${escHtml(r.new_difficulty)}
         </td>`,
   });
-  createStreamHandler({
+  JOB_HANDLERS.classify = createStreamHandler({
     ...jobElements("classify"),
     runUrl: CLASSIFY_RUN_URL, streamBase: CLASSIFY_STREAM, startLabel: "난이도 분류",
     startVerb: "분류", onReset: preview.reset, onPreview: preview.show,
@@ -802,7 +822,7 @@ createStreamHandler({
 })();
 
 // ── 연도 추출 섹션 ───────────────────────────────────────────
-createStreamHandler({
+JOB_HANDLERS.year = createStreamHandler({
   ...jobElements("year"),
   runUrl: YEAR_RUN_URL, streamBase: YEAR_STREAM, startLabel: "연도 추출",
 });
@@ -817,7 +837,7 @@ createStreamHandler({
         <td class="cell-old">${escHtml(r.old_categories.length ? r.old_categories.join(", ") : "(없음)")}</td>
         <td class="cell-new">→ ${escHtml(r.new_categories.join(", "))}</td>`,
   });
-  createStreamHandler({
+  JOB_HANDLERS.category = createStreamHandler({
     ...jobElements("category"),
     runUrl: CATEGORY_RUN_URL, streamBase: CATEGORY_STREAM, startLabel: "카테고리 분류",
     startVerb: "분류", onReset: preview.reset, onPreview: preview.show,
@@ -825,10 +845,159 @@ createStreamHandler({
 })();
 
 // ── 데이터 수집 섹션 ─────────────────────────────────────────
-createStreamHandler({
+JOB_HANDLERS.collect = createStreamHandler({
   ...jobElements("collect"),
   runUrl: COLLECT_RUN_URL, streamBase: COLLECT_STREAM, startLabel: "데이터 수집",
 });
+
+// ── 검색 동의어 추출 섹션 ─────────────────────────────────────
+JOB_HANDLERS.synonym = createStreamHandler({
+  ...jobElements("synonym"),
+  runUrl: SYNONYM_RUN_URL, streamBase: SYNONYM_STREAM, startLabel: "동의어 추출", startVerb: "추출",
+});
+
+// ── 도서 선택 작업 (계정 관리처럼 체크해서 고른 도서만 처리) ──────────
+(function () {
+  const root = document.getElementById("selectCard");
+  if (!root) return;
+  const q        = document.getElementById("selQuery");
+  const status   = document.getElementById("selStatus");
+  const tbody    = document.getElementById("selRows");
+  const checkAll = document.getElementById("selCheckAll");
+  const pager    = document.getElementById("selPager");
+  const totalEl  = document.getElementById("selTotal");
+  const countEl  = document.getElementById("selCount");
+  const jobSel   = document.getElementById("selJob");
+  const runBtn   = document.getElementById("selRun");
+  const allBtn   = document.getElementById("selAllMatching");
+  const clearBtn = document.getElementById("selClear");
+  const msg      = document.getElementById("selMsg");
+
+  const selected = new Set();   // 페이지·검색을 바꿔도 유지
+  let page = 1;
+  let timer = null;
+
+  function params(extra) {
+    const p = new URLSearchParams({ q: q.value.trim(), status: status.value, ...extra });
+    return `${SELECT_BOOKS_URL}?${p}`;
+  }
+  function updateBar() {
+    countEl.textContent = String(selected.size);
+    runBtn.disabled = !selected.size || !jobSel.value;
+    clearBtn.disabled = !selected.size;
+    const boxes = [...tbody.querySelectorAll(".row-check")];
+    checkAll.checked = boxes.length > 0 && boxes.every((b) => b.checked);
+  }
+  const td = (text, cls) => {
+    const c = document.createElement("td");
+    if (cls) c.className = cls;
+    c.textContent = text;
+    return c;
+  };
+  const mark = (ok) => td(ok ? "✓" : "—", ok ? "sel-ok text-center" : "sel-miss text-center");
+
+  function render(data) {
+    tbody.textContent = "";
+    totalEl.textContent = String(data.total);
+    if (!data.rows.length) {
+      const tr = document.createElement("tr");
+      const c = td("조건에 맞는 도서가 없습니다.", "sel-empty");
+      c.colSpan = 8;
+      tr.append(c);
+      tbody.append(tr);
+    }
+    data.rows.forEach((r) => {
+      const tr = document.createElement("tr");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.className = "row-check";
+      cb.checked = selected.has(r.id);
+      cb.setAttribute("aria-label", `${r.title} 선택`);
+      cb.addEventListener("change", () => {
+        if (cb.checked) selected.add(r.id); else selected.delete(r.id);
+        tr.classList.toggle("is-checked", cb.checked);
+        updateBar();
+      });
+      tr.classList.toggle("is-checked", cb.checked);
+      const c0 = document.createElement("td");
+      c0.className = "col-check";
+      c0.append(cb);
+      const titleCell = td("", "sel-title");
+      const t = document.createElement("div");
+      t.textContent = r.title;
+      const sub = document.createElement("div");
+      sub.className = "sel-sub";
+      sub.textContent = [r.code, r.author].filter(Boolean).join(" · ");
+      titleCell.append(t, sub);
+      const lv = td(r.difficulty || "—", `text-center ${levelClass(r.difficulty)}`);
+      tr.append(c0, titleCell, mark(r.collected), td(r.categories.join(", ") || "—", "sel-cats"),
+                lv, mark(r.embedded), td(r.year ? String(r.year) : "—", "text-center"));
+      tbody.append(tr);
+    });
+    pager.textContent = "";
+    if (data.pages > 1) {
+      const mk = (label, p, disabled) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn-sm-syn";
+        b.textContent = label;
+        b.disabled = disabled;
+        b.addEventListener("click", () => load(p));
+        return b;
+      };
+      const info = document.createElement("span");
+      info.className = "sel-page-info";
+      info.textContent = `${data.page} / ${data.pages}`;
+      pager.append(mk("이전", data.page - 1, data.page <= 1), info, mk("다음", data.page + 1, data.page >= data.pages));
+    }
+    updateBar();
+  }
+
+  async function load(p = 1) {
+    page = p;
+    root.classList.add("is-loading");
+    try {
+      const res = await fetch(params({ page }));
+      render(await res.json());
+    } catch (_) {
+      msg.textContent = "도서 목록을 불러오지 못했습니다.";
+    } finally {
+      root.classList.remove("is-loading");
+    }
+  }
+
+  q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => load(1), 300); });
+  q.addEventListener("keydown", (e) => { if (e.key === "Enter") e.preventDefault(); });
+  status.addEventListener("change", () => load(1));
+  jobSel.addEventListener("change", updateBar);
+  checkAll.addEventListener("change", () => {
+    tbody.querySelectorAll(".row-check").forEach((cb) => {
+      if (cb.checked !== checkAll.checked) { cb.checked = checkAll.checked; cb.dispatchEvent(new Event("change")); }
+    });
+  });
+  clearBtn.addEventListener("click", () => { selected.clear(); load(page); });
+  allBtn.addEventListener("click", async () => {
+    try {
+      const data = await (await fetch(params({ ids: 1 }))).json();
+      data.ids.forEach((id) => selected.add(id));
+      msg.textContent = data.truncated ? `최대 ${data.ids.length}권까지만 선택했어요.` : `${data.ids.length}권을 선택했어요.`;
+      load(page);
+    } catch (_) { msg.textContent = "선택하지 못했습니다."; }
+  });
+
+  runBtn.addEventListener("click", () => {
+    const handler = JOB_HANDLERS[jobSel.value];
+    if (!handler || !selected.size) return;
+    const label = jobSel.options[jobSel.selectedIndex].text;
+    if (handler.running) { msg.textContent = `${label} 작업이 이미 진행 중입니다.`; return; }
+    if (!confirm(`선택한 ${selected.size}권에 "${label}" 작업을 실행할까요?`)) return;
+    handler.runSelected([...selected]);
+    msg.textContent = `${label} 작업을 시작했어요. 진행 상황은 아래 작업 카드에 표시됩니다.`;
+    document.getElementById(`${jobSel.value}Card`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+
+  load(1);
+})();
 
 // ── 썸네일 일괄 갱신 섹션 ────────────────────────────────────
 (function () {

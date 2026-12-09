@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import ChatSession, ChatMessage
+from .models import ChatMessage, ChatQueryStat, ChatSession, ChatUsage
 
 
 class ChatMessageInline(admin.TabularInline):
@@ -28,3 +28,18 @@ class ChatMessageAdmin(admin.ModelAdmin):
     def content_preview(self, obj):
         return obj.content[:60]
     content_preview.short_description = "내용"
+
+
+@admin.register(ChatUsage)
+class ChatUsageAdmin(admin.ModelAdmin):
+    list_display = ("date", "user", "requests", "input_tokens", "output_tokens", "updated_at")
+    list_filter = ("date",)
+    search_fields = ("user__username",)
+    readonly_fields = ("user", "date", "requests", "input_tokens", "output_tokens", "updated_at")
+
+
+@admin.register(ChatQueryStat)
+class ChatQueryStatAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "intent", "topics", "domains", "level", "is_followup")
+    list_filter = ("intent", "level", "date")
+    readonly_fields = [f.name for f in ChatQueryStat._meta.fields]

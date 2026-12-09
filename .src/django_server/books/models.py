@@ -86,7 +86,7 @@ class BookList(models.Model):
                                   help_text="저장된 썸네일 파일 (로컬 볼륨 또는 R2)")
     toc = models.TextField(blank=True, verbose_name="목차")
     source_url = models.URLField(max_length=1000, blank=True, verbose_name="수집 출처 URL",
-                                 help_text="교보문고 등 도서 정보를 수집한 원본 링크")
+                                 help_text="외부 도서 사이트 등 도서 정보를 수집한 원본 링크")
     categories = models.ManyToManyField(
         Category,
         through="BookListCategory",
@@ -203,25 +203,25 @@ class Book(models.Model):
         return self.book_list.categories
 
 
-class KyoboCandidate(models.Model):
-    """교보문고 검색 1차 수집 결과 — 사용자가 선택 전까지 임시 저장."""
+class ScrapCandidate(models.Model):
+    """외부 도서 사이트 검색 1차 수집 결과 — 사용자가 선택 전까지 임시 저장."""
 
     book_list = models.ForeignKey(
         BookList,
         on_delete=models.CASCADE,
-        related_name="kyobo_candidates",
+        related_name="scrap_candidates",
         verbose_name="도서 정보",
     )
     title      = models.CharField(max_length=500, verbose_name="도서명")
     subtitle   = models.CharField(max_length=500, blank=True, verbose_name="부제")
-    href       = models.URLField(max_length=1000, verbose_name="교보문고 링크")
+    href       = models.URLField(max_length=1000, verbose_name="외부 도서 사이트 링크")
     edition_info = models.CharField(max_length=200, blank=True, verbose_name="개정 정보")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        db_table = "kyobo_candidates"
-        verbose_name = "교보문고 후보 도서"
-        verbose_name_plural = "교보문고 후보 도서"
+        db_table = "scrap_candidates"
+        verbose_name = "수집 후보 도서"
+        verbose_name_plural = "수집 후보 도서"
         ordering = ["book_list", "created_at"]
 
     def __str__(self):
@@ -252,3 +252,30 @@ class BookEmbedding(models.Model):
 
     def __str__(self):
         return f"Embedding({self.book_list.title})"
+
+
+class SearchSynonym(models.Model):
+    """검색 동의어 묶음 — 같은 대상을 가리키는 한·영 표기 ("Python", "파이썬").
+
+    도서 목록 검색(books.services.synonyms)과 챗봇 키워드 조회(FastAPI chains/keywords.py)가 함께 씁니다.
+    한 표기는 한 묶음에만 속합니다 (저장 시 겹치는 묶음은 합침).
+    """
+
+    class Source(models.TextChoices):
+        SEED = "seed", "초기값"
+        AI = "ai", "AI 추출"
+        MANUAL = "manual", "직접 입력"
+
+    terms = models.JSONField(default=list, verbose_name="표기 목록")
+    source = models.CharField(max_length=10, choices=Source.choices, default=Source.MANUAL, verbose_name="출처")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "search_synonyms"
+        verbose_name = "검색 동의어"
+        verbose_name_plural = "검색 동의어"
+        ordering = ["id"]
+
+    def __str__(self):
+        return ", ".join(self.terms)

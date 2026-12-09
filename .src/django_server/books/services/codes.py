@@ -37,3 +37,64 @@ def code_label(codes: list[str]) -> str:
     if all(nums) and len({p for p, _ in nums}) == 1 and nums[-1][1] - nums[0][1] == len(nums) - 1:
         return f"{codes[0]}~{codes[-1]}"
     return f"{codes[0]} 외 {len(codes) - 1}권"
+
+
+# ── 여러 코드 검색 (도서 목록 검색창 · 챗봇 "도서 목록에서 더 보기") ──
+_CODE_RE = re.compile(r"^([A-Za-z]{1,4})-(\d+)$")
+_RANGE_MAX = 200   # "D-001~D-999" 같은 과도한 범위 방지
+
+
+def _split_code(code: str) -> tuple[str, int, int] | None:
+    """"D-021" → ("D", 21, 3) — (접두사, 번호, 자릿수)."""
+    m = _CODE_RE.match(normalize_book_code(code))
+    return (m.group(1).upper(), int(m.group(2)), len(m.group(2))) if m else None
+
+
+def parse_code_query(raw: str) -> list[str] | None:
+    """검색어가 여러 도서 코드("D-021~D-023, D-090", "331, 332")면 펼친 코드 목록, 아니면 None.
+
+    쉼표나 ~가 있고 모든 항목이 도서 코드 형식일 때만 코드 검색으로 봅니다
+    (한 개짜리 "D-021"은 기존처럼 일반 검색).
+    """
+    if "," not in raw and "~" not in raw:
+        return None
+    out: list[str] = []
+    for token in (t.strip() for t in raw.split(",")):
+        if not token:
+            continue
+        start, _, end = (p.strip() for p in token.partition("~"))
+        a = _split_code(start)
+        if a is None:
+            return None
+        if not end:
+            out.append(f"{a[0]}-{a[1]:0{a[2]}d}")
+            continue
+        b = _split_code(end)
+        if b is None or b[0] != a[0] or not 0 <= b[1] - a[1] < _RANGE_MAX:
+            return None
+        out.extend(f"{a[0]}-{n:0{a[2]}d}" for n in range(a[1], b[1] + 1))
+    return list(dict.fromkeys(out)) or None
+
+
+def compact_codes(codes: list[str]) -> list[str]:
+    """연속 번호는 범위로: ["D-021", "D-022", "D-023", "D-090"] → ["D-021~D-023", "D-090"] (입력 순서 유지)."""
+    out: list[str] = []
+    run: list[tuple[str, tuple[str, int, int]]] = []
+
+    def flush():
+        if run:
+            out.append(run[0][0] if len(run) == 1 else f"{run[0][0]}~{run[-1][0]}")
+            run.clear()
+
+    for c in codes:
+        p = _split_code(c)
+        if p and run and run[-1][1][0] == p[0] and run[-1][1][1] + 1 == p[1]:
+            run.append((c, p))
+            continue
+        flush()
+        if p:
+            run.append((c, p))
+        else:
+            out.append(c)
+    flush()
+    return out

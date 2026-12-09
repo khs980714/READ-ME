@@ -128,10 +128,14 @@
     return box;
   }
 
-  // 가로 카드: 표지 → 제목 → 저자·출판사 → 난이도·코드 → 추천 이유 → 상세 보기 버튼
-  function slideCard(ref) {
-    const book = ref.book || {};
-    const card = el("article", "cb-slide");
+  // 가로 카드: 표지 → 제목 → 저자·출판사 → 난이도·코드 → (extra) → 추천 이유 → 상세 보기 버튼
+  // extra: 카드 본문에 덧붙일 노드 배열 (예: 목차 일치 줄), cls: 카드 변형 클래스
+  // ※ items.map(slideCard)처럼 넘기면 배열 순번이 extra로 들어가므로 항상 화살표 함수로 감싸서 호출
+  function slideCard(ref, extra, cls) {
+    const book = (ref && ref.book) || {};
+    if (!Array.isArray(extra)) extra = [];
+    if (typeof cls !== "string") cls = "";
+    const card = el("article", "cb-slide" + (cls ? " " + cls : ""));
     const cover = el("div", "cb-slide-cover");
     cover.appendChild(thumb(book, "cb-slide-thumb"));
     card.appendChild(cover);
@@ -144,6 +148,7 @@
       body.appendChild(p);
     });
     body.appendChild(infoRow(book));
+    extra.forEach((n) => n && body.appendChild(n));
     if (ref.reason) body.appendChild(el("p", "cb-slide-reason", ref.reason));
     card.appendChild(body);
     const url = safeUrl(book.detail_url);
@@ -211,7 +216,7 @@
   function renderBookCards(b) {
     const box = el("div", "cb-cards-block");
     if (b.title) box.appendChild(el("p", "cb-panel-title", b.title));
-    box.appendChild(carousel((b.items || []).map(slideCard)));
+    box.appendChild(carousel((b.items || []).map((ref) => slideCard(ref))));
     return box;
   }
 
@@ -237,7 +242,7 @@
       if (st.title) head.appendChild(el("span", "cb-step-title", st.title));
       body.appendChild(head);
       if (st.sub) body.appendChild(el("p", "cb-step-sub", st.sub));
-      body.appendChild(carousel((st.items || []).map(slideCard)));
+      body.appendChild(carousel((st.items || []).map((ref) => slideCard(ref))));
       li.appendChild(body);
       ol.appendChild(li);
     });
@@ -245,8 +250,21 @@
     return box;
   }
 
+  // 수준별 추천: 순서 번호 없이 난이도별 묶음(배지 · 한 줄 설명 · 카드 캐러셀). 단계 번호는 로드맵에만
   function renderLadder(b) {
-    return stepper(b.topic, (b.steps || []).map((s) => ({ badge: diffBadge(s.level), sub: s.tip, items: s.items })));
+    const box = el("div", "cb-cards-block cb-levels");
+    if (b.topic) box.appendChild(el("p", "cb-panel-title", b.topic));
+    (b.steps || []).forEach((s) => {
+      const group = el("section", "cb-level-group");
+      const head = el("div", "cb-level-head");
+      const badge = diffBadge(s.level);
+      if (badge) head.appendChild(badge);
+      if (s.tip) head.appendChild(el("span", "cb-level-tip", s.tip));
+      group.appendChild(head);
+      group.appendChild(carousel((s.items || []).map((ref) => slideCard(ref))));
+      box.appendChild(group);
+    });
+    return box;
   }
 
   function renderRoadmap(b) {
@@ -259,11 +277,11 @@
     const sections = b.sections || [];
     const tabs = el("div", "cb-tabs");
     tabs.setAttribute("role", "tablist");
-    const tabPanel = el("div", "cb-list cb-list--plain");
+    const tabPanel = el("div", "cb-cert-panel");
     function show(i) {
       tabs.querySelectorAll(".cb-tab").forEach((t, j) => t.setAttribute("aria-selected", String(i === j)));
       tabPanel.textContent = "";
-      (sections[i].items || []).forEach((ref) => tabPanel.appendChild(miniCard(ref)));
+      tabPanel.appendChild(carousel((sections[i].items || []).map((ref) => slideCard(ref))));
     }
     sections.forEach((s, i) => {
       const t = el("button", "cb-tab", s.name);
@@ -279,15 +297,8 @@
     (b.sets || []).forEach((set) => {
       const s = el("div", "cb-set");
       s.appendChild(el("p", "cb-set-label", set.label));
-      const ul = el("ul", "cb-set-list");
-      (set.books || []).forEach((bk) => {
-        const li = el("li");
-        li.appendChild(link(bk.detail_url, null, bk.title));
-        if (bk.code_label) li.appendChild(el("span", "cb-set-code", " · " + bk.code_label));
-        ul.appendChild(li);
-      });
-      s.appendChild(ul);
       if (set.note) s.appendChild(el("p", "cb-set-note", set.note));
+      s.appendChild(carousel((set.books || []).map((bk) => slideCard({ book: bk }))));
       box.appendChild(s);
     });
     (b.notes || []).forEach((n) => box.appendChild(el("p", "cb-note cb-note--warn", n)));
@@ -331,23 +342,22 @@
     return box;
   }
 
+  // 목차 일치: 도서 카드 캐러셀 — 카드마다 일치한 목차 줄(주제어 강조)과 이유
   function renderTocMatch(b) {
-    const box = panel("cb-tocmatch");
+    const box = el("div", "cb-cards-block cb-tocmatch");
     const terms = (b.query_topic || "").split(/\s+/);
     if (b.query_topic) box.appendChild(el("p", "cb-panel-title", "목차에서 찾은 \"" + b.query_topic + "\""));
-    (b.matches || []).forEach((m) => {
-      const item = el("div", "cb-tocmatch-item");
-      item.appendChild(miniCard({ book: m.book }));
+    const cards = (b.matches || []).filter((m) => m.book).map((m) => {
       const ul = el("ul", "cb-tocmatch-chapters");
       (m.chapters || []).forEach((c) => {
         const li = el("li");
+        li.title = c;
         li.appendChild(highlighted(c, terms));
         ul.appendChild(li);
       });
-      item.appendChild(ul);
-      if (m.why) item.appendChild(el("p", "cb-book-reason cb-tocmatch-why", m.why));
-      box.appendChild(item);
+      return slideCard({ book: m.book, reason: m.why }, [ul], "cb-slide--toc");
     });
+    box.appendChild(carousel(cards));
     return box;
   }
 

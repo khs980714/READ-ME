@@ -116,3 +116,80 @@ class ChatRecommendation(models.Model):
 
     def __str__(self):
         return f"Rank{self.rank} {self.book.title}"
+
+
+class ChatUsage(models.Model):
+    """챗봇 LLM 토큰 사용량 — 사용자·날짜별 누적 (계정 관리 > 사용량 화면).
+
+    세션·메시지는 삭제·만료되므로 사용량은 따로 쌓습니다. user가 NULL인 행은 비로그인 사용자 합계.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="chat_usages",
+        verbose_name="사용자",
+    )
+    date = models.DateField(verbose_name="날짜")
+    requests = models.PositiveIntegerField(default=0, verbose_name="질문 수")
+    input_tokens = models.PositiveBigIntegerField(default=0, verbose_name="입력 토큰")
+    output_tokens = models.PositiveBigIntegerField(default=0, verbose_name="출력 토큰")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="마지막 사용")
+
+    class Meta:
+        db_table = "chat_usage"
+        verbose_name = "챗봇 사용량"
+        verbose_name_plural = "챗봇 사용량"
+        ordering = ["-date"]
+        constraints = [
+            models.UniqueConstraint(fields=["user", "date"], name="uq_chat_usage_user_date"),
+        ]
+        indexes = [models.Index(fields=["date"], name="idx_chat_usage_date")]
+
+    def __str__(self):
+        return f"{self.user_id or 'anon'} {self.date}"
+
+
+class ChatQueryStat(models.Model):
+    """질문 1건의 분석 결과 — AI 챗봇 통계(도서 통계 > AI 챗봇 통계)용.
+
+    세션·메시지와 연결하지 않아 채팅을 지우거나 세션이 만료돼도 남습니다.
+    질문 원문과 사용자는 저장하지 않고 분석된 값(유형·주제·카테고리·난이도·추천 도서)과
+    질문 당시의 그룹(역할·교육과정·기수)만 둡니다 — 그룹별 필터용.
+    """
+
+    class Group(models.TextChoices):
+        MANAGER = "manager", "매니저"
+        STUDENT = "student", "수강생"
+        ANONYMOUS = "anon", "비로그인"
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    date = models.DateField(verbose_name="날짜")
+    intent = models.CharField(max_length=30, blank=True, verbose_name="질문 유형")
+    topics = models.JSONField(default=list, verbose_name="주제 키워드",
+                              help_text="분석기 keywords를 검색 동의어 대표 표기로 맞춘 값 (예: 파이썬 → Python)")
+    domains = models.JSONField(default=list, verbose_name="카테고리")
+    level = models.CharField(max_length=10, blank=True, verbose_name="난이도")
+    book_ids = models.JSONField(default=list, verbose_name="추천 도서(book_list_id)")
+    is_followup = models.BooleanField(default=False, verbose_name="후속 질문")
+    role = models.CharField(max_length=10, choices=Group.choices, default=Group.ANONYMOUS,
+                            verbose_name="역할", help_text="질문 당시 역할")
+    course = models.ForeignKey("accounts.Course", on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name="+", verbose_name="교육과정", help_text="질문 당시 교육과정")
+    cohort = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="기수",
+                                              help_text="질문 당시 기수 (매니저는 0)")
+
+    class Meta:
+        db_table = "chat_query_stats"
+        verbose_name = "챗봇 질문 통계"
+        verbose_name_plural = "챗봇 질문 통계"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["date"], name="idx_chat_qstat_date"),
+            models.Index(fields=["course", "cohort", "date"], name="idx_chat_qstat_group"),
+        ]
+
+    def __str__(self):
+        return f"{self.date} {self.intent} {', '.join(self.topics)}"

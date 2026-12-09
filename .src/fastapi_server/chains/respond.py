@@ -13,6 +13,7 @@ from chains.toc import match_toc, toc_tree
 from chains import server_blocks
 from chains.keywords import normalize_question
 from formats.registry import FORMATS, pick_format
+import usage
 
 RECOMMENDATION_LIMIT = 10
 
@@ -74,6 +75,7 @@ def _summary(envelope: dict, titles: dict[int, str]) -> str:
 
 async def respond(message: str, history: list[dict], exclude_ids: list[int]) -> ChatResult:
     t0 = time.perf_counter()
+    llm_usage = usage.start()
     question = normalize_question(message.strip())
     analysis = await analyze_question(question, history)
     t_analyze = time.perf_counter()
@@ -117,7 +119,9 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int]) -> 
         res: SearchResult | None = await gather_candidates(question, analysis, fmt, exclude)
         fmt = res.format
         if fmt == "book_table":
-            envelope = server_blocks.book_table(res.keyword, res.table_ids, res.table_total, res.hidden_old)
+            envelope = server_blocks.book_table(res.keyword, res.table_ids, res.table_total, res.hidden_old,
+                                                all_ids=res.table_all_ids, intent=intent,
+                                                followups=res.followups)
         elif not res.candidates:
             envelope = server_blocks.no_results(intent, analysis.keywords[0] if analysis.keywords else "")
         else:
@@ -148,6 +152,7 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int]) -> 
     t_end = time.perf_counter()
     meta["timing_ms"] = {"analyze": round((t_analyze - t0) * 1000), "total": round((t_end - t0) * 1000)}
     meta["candidate_count"] = len(res.candidates) if res else 0
+    meta["usage"] = dict(llm_usage)
     return ChatResult(envelope=envelope, summary=_summary(envelope, titles), recommendations=recommendations, meta=meta)
 
 

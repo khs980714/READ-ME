@@ -1,4 +1,4 @@
-"""파이프라인 작업 7종의 워커와 정의(JOBS).
+"""파이프라인 작업 8종의 워커와 정의(JOBS). 모두 일괄 실행 · 고른 도서 실행(select_fn)을 지원.
 
 워커는 백그라운드 스레드에서 실행되며 진행 이벤트를 Queue에 넣습니다 (jobs.py가 SSE로 전달).
 이벤트 형식은 templates/data_pipeline/index.html의 JS가 그대로 사용하므로 바꾸지 않습니다.
@@ -20,13 +20,14 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from queue import Queue
 from typing import Callable
 
-from books.models import BookList, KyoboCandidate
+from books.models import BookList, ScrapCandidate
 from books.services import (
     classify_category,
     classify_difficulty,
+    extract_and_save,
     extract_publication_year,
     fetch_book_info,
-    fetch_kyobo_candidates,
+    fetch_scrap_candidates,
     refresh_embedding,
     run_booklist_pipeline,
     save_thumbnail,
@@ -34,7 +35,7 @@ from books.services import (
 
 from .jobs import JobSpec
 
-LLM_DELAY_SEC = 0.5        # 분류·교보 검색 사이 간격 (rate limit)
+LLM_DELAY_SEC = 0.5        # 분류·외부 검색 사이 간격 (rate limit)
 PIPELINE_WORKERS = 3       # 전체 파이프라인 동시 처리 수 (API rate limit 고려)
 
 
@@ -175,24 +176,37 @@ def _year_worker(q, cancel_event, targets):
     run_items(q, targets, cancel_event, process, label=lambda bl: bl.full_title)
 
 
-# ── 교보문고 후보 수집 ────────────────────────────────────────
+# ── 검색 동의어 추출 (AI가 찾은 한·영 표기 중 새것만 표에 합침) ─────
 
-def _kyobo_worker(q, cancel_event, _targets, resume: bool = True):
-    """도서별 교보문고 검색 후보를 KyoboCandidate에 저장. resume이면 후보가 이미 있는 도서는 건너뜀."""
-    all_book_lists = list(BookList.objects.select_related("author").order_by("title"))
-    if resume:
-        processed_ids = set(KyoboCandidate.objects.values_list("book_list_id", flat=True).distinct())
+def _synonym_worker(q, cancel_event, targets):
+    def process(bl):
+        added = extract_and_save(bl)
+        return {"messages": [", ".join(g) for g in added] or ["새 동의어 없음"]}
+
+    run_items(q, targets, cancel_event, process, delay=LLM_DELAY_SEC)
+
+
+# ── 수집 후보 수집 ────────────────────────────────────────
+
+def _scrap_worker(q, cancel_event, targets, resume: bool = True):
+    """도서별 외부 도서 사이트 검색 후보를 ScrapCandidate에 저장.
+
+    일괄 실행에서 resume이면 후보가 이미 있는 도서는 건너뜀. 고른 도서(targets)는 항상 다시 검색.
+    """
+    all_book_lists = targets if targets is not None else list(BookList.objects.select_related("author").order_by("title"))
+    if resume and targets is None:
+        processed_ids = set(ScrapCandidate.objects.values_list("book_list_id", flat=True).distinct())
         book_lists = [bl for bl in all_book_lists if bl.id not in processed_ids]
     else:
         book_lists = all_book_lists
     skipped = len(all_book_lists) - len(book_lists)
 
     def process(bl):
-        candidates = fetch_kyobo_candidates(bl.full_title)
+        candidates = fetch_scrap_candidates(bl.full_title)
         # 기존 후보 초기화 후 새로 저장
-        KyoboCandidate.objects.filter(book_list=bl).delete()
+        ScrapCandidate.objects.filter(book_list=bl).delete()
         for c in candidates:
-            KyoboCandidate.objects.create(
+            ScrapCandidate.objects.create(
                 book_list=bl,
                 title=c["title"],
                 subtitle=c.get("subtitle", ""),
@@ -207,9 +221,10 @@ def _kyobo_worker(q, cancel_event, _targets, resume: bool = True):
 
 # ── 전체 파이프라인 (수집 → 분류 → 임베딩, 3개 병렬) ─────────────
 
-def _pipeline_worker(q, cancel_event, _targets):
+def _pipeline_worker(q, cancel_event, targets):
     # books 테이블이 아닌 book_list(중복 없는 도서 정보) 기준으로 처리
-    book_lists = list(BookList.objects.select_related("author", "publisher").order_by("title"))
+    book_lists = targets if targets is not None else list(
+        BookList.objects.select_related("author", "publisher").order_by("title"))
     total = len(book_lists)
     q.put({"type": "start", "total": total})
 
@@ -258,7 +273,7 @@ def _pipeline_worker(q, cancel_event, _targets):
 
 # ── 작업 정의 (URL의 job 이름 → JobSpec) ─────────────────────────
 
-def _kyobo_args(request) -> tuple:
+def _scrap_args(request) -> tuple:
     return (json.loads(request.body or "{}").get("resume", True),)
 
 
@@ -266,11 +281,24 @@ def _with_description():
     return BookList.objects.exclude(description="").order_by("title")
 
 
+def _selected(ids):
+    return BookList.objects.filter(pk__in=ids).select_related("author", "publisher").order_by("title")
+
+
+def _selected_all(ids):
+    return list(_selected(ids))
+
+
+def _selected_with_description(ids):
+    return list(_selected(ids).exclude(description=""))
+
+
 JOBS: dict[str, JobSpec] = {
     "pipeline": JobSpec(
         busy_message="이미 파이프라인이 실행 중입니다.",
         worker=_pipeline_worker,
         invalidate_stats=True,
+        select_fn=_selected_all,
     ),
     "collect": JobSpec(
         busy_message="이미 데이터 수집이 진행 중입니다.",
@@ -279,35 +307,48 @@ JOBS: dict[str, JobSpec] = {
             BookList.objects.filter(description="").select_related("author", "publisher").order_by("title")
         ),
         empty_message="수집할 도서가 없습니다.",
+        select_fn=_selected_all,
     ),
     "embed": JobSpec(
         busy_message="이미 임베딩이 진행 중입니다.",
         worker=_embed_worker,
         targets_fn=lambda: list(_with_description()),
         empty_message="임베딩할 도서가 없습니다.",
+        select_fn=_selected_with_description,
     ),
     "classify": JobSpec(
         busy_message="이미 난이도 분류가 진행 중입니다.",
         worker=_classify_worker,
         targets_fn=lambda: list(_with_description()),
         empty_message="분류할 도서가 없습니다.",
+        select_fn=_selected_with_description,
     ),
     "year": JobSpec(
         busy_message="이미 연도 추출이 진행 중입니다.",
         worker=_year_worker,
         targets_fn=lambda: list(BookList.objects.all().order_by("title")),
         empty_message="도서가 없습니다.",
+        select_fn=_selected_all,
     ),
     "category": JobSpec(
         busy_message="이미 카테고리 분류가 진행 중입니다.",
         worker=_category_worker,
         targets_fn=lambda: list(_with_description().prefetch_related("categories")),
         empty_message="분류할 도서가 없습니다.",
+        select_fn=_selected_with_description,
     ),
-    "kyobo": JobSpec(
-        busy_message="이미 교보문고 수집이 진행 중입니다.",
-        worker=_kyobo_worker,
-        args_fn=_kyobo_args,
+    "scrap": JobSpec(
+        busy_message="이미 외부 도서 수집이 진행 중입니다.",
+        worker=_scrap_worker,
+        args_fn=_scrap_args,
         invalidate_stats=True,
+        select_fn=_selected_all,
+    ),
+    "synonym": JobSpec(
+        busy_message="이미 동의어 추출이 진행 중입니다.",
+        worker=_synonym_worker,
+        targets_fn=lambda: list(_with_description()),
+        empty_message="동의어를 찾을 도서가 없습니다 (도서 소개가 있는 도서가 대상).",
+        select_fn=_selected_all,
     ),
 }

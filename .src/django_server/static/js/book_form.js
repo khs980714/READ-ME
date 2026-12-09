@@ -82,7 +82,7 @@ function showToast(message, type, duration = 2400) {
         fillDifficulty(d.difficulty);
         showToast("자동 입력 완료", "success");
       } else if (json.status === "unsupported") {
-        showToast("현재 교보문고 링크만 이용 가능합니다.", "error");
+        showToast("지원하는 도서 사이트 링크만 이용 가능합니다.", "error");
       } else {
         showToast("오류: " + (json.message || "알 수 없는 오류"), "error");
       }

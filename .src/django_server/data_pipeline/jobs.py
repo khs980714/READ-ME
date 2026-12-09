@@ -79,6 +79,8 @@ class JobSpec:
     worker(q, cancel_event, targets, *args) — targets_fn이 없으면 targets는 None (워커가 직접 조회)
     targets_fn() — run 요청 시 대상 목록. 비어 있으면 404(empty_message)
     args_fn(request) — 워커에 넘길 추가 인자
+    select_fn(ids) — 데이터 관리 화면에서 고른 도서(body.book_list_ids)로 실행할 때의 대상 목록.
+                     None이면 선택 실행을 지원하지 않음
     """
     busy_message: str
     worker: Callable
@@ -86,6 +88,7 @@ class JobSpec:
     empty_message: str | None = None
     args_fn: Callable = lambda request: ()
     invalidate_stats: bool = False
+    select_fn: Callable | None = None
     store: JobStore = field(default_factory=JobStore)
 
 
@@ -116,11 +119,34 @@ def request_cancel(job_id: str) -> bool:
     return False
 
 
-def parse_force(request) -> bool:
+MAX_SELECTED = 1000   # 한 번에 선택 실행할 수 있는 도서 수
+
+
+def _body(request) -> dict:
     try:
-        return bool(json.loads(request.body or "{}").get("force"))
+        data = json.loads(request.body or "{}")
+        return data if isinstance(data, dict) else {}
     except Exception:
-        return False
+        return {}
+
+
+def parse_force(request) -> bool:
+    return bool(_body(request).get("force"))
+
+
+def parse_selected_ids(request) -> list[int] | None:
+    """body.book_list_ids → 정수 id 목록 (중복 제거·순서 유지). 없으면 None (= 일괄 실행). 잘못되면 ValueError."""
+    raw = _body(request).get("book_list_ids")
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("작업할 도서를 선택하세요.")
+    if len(raw) > MAX_SELECTED:
+        raise ValueError(f"한 번에 {MAX_SELECTED}권까지 선택할 수 있습니다.")
+    try:
+        return list(dict.fromkeys(int(x) for x in raw))
+    except (TypeError, ValueError):
+        raise ValueError("잘못된 도서 번호가 있습니다.") from None
 
 
 @contextmanager
@@ -144,7 +170,16 @@ def _run_worker(spec: JobSpec, job_id: str, q: Queue, cancel_event: threading.Ev
 
 
 def start_job(request, spec: JobSpec) -> JsonResponse:
-    """작업 시작 → {"job_id"}. 이미 실행 중이면 409 (body.force=true면 무시하고 시작)."""
+    """작업 시작 → {"job_id"}. 이미 실행 중이면 409 (body.force=true면 무시하고 시작).
+
+    body.book_list_ids가 있으면 고른 도서만(spec.select_fn), 없으면 일괄 대상(spec.targets_fn).
+    """
+    try:
+        selected = parse_selected_ids(request)
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    if selected is not None and spec.select_fn is None:
+        return JsonResponse({"error": "이 작업은 도서를 골라 실행할 수 없습니다."}, status=400)
     args = spec.args_fn(request)
     if spec.store.is_running():
         if not parse_force(request):
@@ -156,7 +191,12 @@ def start_job(request, spec: JobSpec) -> JsonResponse:
     cancel_event = _register_cancel(job_id)
 
     targets = None
-    if spec.targets_fn is not None:
+    if selected is not None:
+        targets = spec.select_fn(selected)
+        if not targets:
+            _unregister_cancel(job_id)
+            return JsonResponse({"error": "선택한 도서 중 이 작업을 할 수 있는 도서가 없습니다. (도서 소개가 없으면 분류·임베딩을 할 수 없어요)"}, status=404)
+    elif spec.targets_fn is not None:
         targets = spec.targets_fn()
         if not targets:
             _unregister_cancel(job_id)

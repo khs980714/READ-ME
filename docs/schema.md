@@ -13,9 +13,9 @@
 | 구역 | 테이블 |
 |---|---|
 | 도서 | `book_list`(도서 정보 마스터) · `books`(도서 코드) · `authors` · `publishers` · `categories` · `book_list_categories` |
-| 검색·수집 | `book_embeddings` · `kyobo_candidates` |
+| 검색·수집 | `book_embeddings` · `scrap_candidates` · `search_synonyms` |
 | 계정 | `courses` · `user_social_accounts` (+ Django `auth_user`) |
-| 챗봇 | `chat_sessions` · `chat_messages` · `chat_recommendations` |
+| 챗봇 | `chat_sessions` · `chat_messages` · `chat_recommendations` · `chat_usage` · `chat_query_stats` |
 
 ## 테이블
 
@@ -37,7 +37,7 @@
 | publication_year | smallint | O |  |
 | thumbnail | varchar(100) |  | 저장한 파일 경로 (표시 시 우선) |
 | subtitle | varchar(500) |  |  |
-| source_url | varchar(1000) |  | 교보문고 상세 페이지 |
+| source_url | varchar(1000) |  | 외부 도서 사이트 상세 페이지 |
 
 ### `books`
 
@@ -93,7 +93,7 @@
 | created_at | timestamptz |  |  |
 | updated_at | timestamptz |  |  |
 
-### `kyobo_candidates`
+### `scrap_candidates`
 
 | 컬럼 | 타입 | NULL | 비고 |
 |---|---|---|---|
@@ -167,6 +167,48 @@
 | book_id | bigint |  | → books |
 | message_id | bigint |  | → chat_messages |
 
+### `chat_usage`
+
+| 컬럼 | 타입 | NULL | 비고 |
+|---|---|---|---|
+| id | bigint |  |  |
+| date | date |  | 질문한 날 (로컬 날짜) |
+| requests | integer |  | 질문 수 (응답 성공 건만) |
+| input_tokens | bigint |  | LLM 입력 토큰 (분석기·작성기 합) |
+| output_tokens | bigint |  | LLM 출력 토큰 |
+| updated_at | timestamptz |  | 마지막 사용 |
+| user_id | integer | O | → auth_user (NULL = 비로그인 합계) |
+
+### `chat_query_stats`
+
+질문 1건의 분석값 (AI 챗봇 통계). 세션·메시지·사용자와 연결하지 않아 채팅을 지워도 남음. 질문 원문·사용자는 저장하지 않고, 그룹 필터용으로 질문 당시의 역할·교육과정·기수만 둠.
+
+| 컬럼 | 타입 | NULL | 비고 |
+|---|---|---|---|
+| id | bigint |  |  |
+| created_at | timestamptz |  |  |
+| date | date |  | 질문한 날 (로컬 날짜) |
+| intent | varchar(30) |  | 질문 유형 (`ChatMessage.QuestionType`, 모르면 빈 값) |
+| topics | jsonb |  | 주제 키워드 — 검색 동의어 대표 표기로 맞춤 (파이썬 → Python) |
+| domains | jsonb |  | 카테고리 0~3개 |
+| level | varchar(10) |  | 질문에 나온 난이도 |
+| book_ids | jsonb |  | 응답에 나온 book_list_id (최대 10) |
+| is_followup | boolean |  | 후속 질문 여부 |
+| role | varchar(10) |  | 질문 당시 역할: manager · student · anon(비로그인) |
+| course_id | bigint | O | → courses (질문 당시 교육과정, 과정 삭제 시 NULL) |
+| cohort | smallint | O | 질문 당시 기수 (매니저 0) |
+
+### `search_synonyms`
+
+검색 동의어 묶음 (도서 목록 검색 · 챗봇 키워드 조회 공용). 한 표기는 한 묶음에만 (저장 시 겹치면 합침).
+
+| 컬럼 | 타입 | NULL | 비고 |
+|---|---|---|---|
+| id | bigint |  |  |
+| terms | jsonb |  | 표기 목록 `["Python", "파이썬"]` — 첫 표기가 대표 |
+| source | varchar(10) |  | `seed`(초기값) · `ai`(AI 추출) · `manual`(직접 입력) |
+| created_at · updated_at | timestamptz |  |  |
+
 ## 주요 인덱스 · 제약
 
 | 대상 | 내용 |
@@ -177,6 +219,8 @@
 | `user_social_accounts` | UNIQUE `(provider, provider_user_id)` · UNIQUE `(user_id, provider)` |
 | `chat_sessions` | `(user_id, last_active_at DESC)` · `(anon_key, last_active_at DESC)` — 소유자별 목록·만료 |
 | `chat_messages` | `(session_id, created_at)` |
+| `chat_usage` | UNIQUE `(user_id, date)` · `idx_chat_usage_date` |
+| `chat_query_stats` | `idx_chat_qstat_date` |
 
 ## 주요 설계 결정
 
@@ -187,7 +231,7 @@
 | 저자 | 단일 FK | CSV 구조상 대표 저자 1명 |
 | 카테고리 | LLM 분류 1~3개 | `categories` 13개 (IT 교양, 자료구조·알고리즘, 프로그래밍 언어, 웹 개발, 소프트웨어 공학, 컴퓨터 과학, DevOps·클라우드, 인공지능·데이터, 데이터베이스, 보안, 모바일 개발, 자격증, 취업). FastAPI `constants.py`와 같아야 함 |
 | 난이도 | `varchar` + Django choices | 입문/초급/중급/고급, 빈 값 = 미분류. 분류 결과는 미리보기 후 선택 반영 |
-| 교보문고 후보 | `kyobo_candidates` 임시 테이블 | 검색 결과를 저장해 두고 관리자가 고르면 `book_list`를 덮어씀. 선택·건너뜀 시 삭제 |
+| 수집 후보 | `scrap_candidates` 임시 테이블 | 검색 결과를 저장해 두고 관리자가 고르면 `book_list`를 덮어씀. 선택·건너뜀 시 삭제 |
 | 썸네일 | `thumbnail_url` + `thumbnail` | 원본 주소와 저장 파일을 따로 관리 (R2 설정 시 R2) |
 | 임베딩 | `book_list` 단위 1:1 | 같은 책 중복 임베딩 방지 |
 | 채팅 소유자 | `user_id` 또는 `anon_key` | 비로그인도 24시간 보관, 로그인 약 6개월 ([accounts-chat.md](accounts-chat.md)) |
@@ -201,7 +245,7 @@ data.csv ──load_books (최초 1회)──▶ authors · publishers · book_l
                                          │
      run_pipeline 커맨드 / 데이터 관리 화면 / 새 Book 생성 시그널
                                          │
-     ① 교보문고 수집 → book_list.description · toc · thumbnail_url · source_url
+     ① 외부 도서 사이트 수집 → book_list.description · toc · thumbnail_url · source_url
      ② LLM 분류      → book_list.difficulty · book_list_categories
      ③ 임베딩        → book_embeddings (FastAPI /embed/book, 2048차원)
      (별도) 연도 추출 → book_list.publication_year

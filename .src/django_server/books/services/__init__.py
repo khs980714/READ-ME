@@ -5,15 +5,16 @@
 
   thumbnails  썸네일 다운로드·저장
   titles      제목에서 판차·출판 연도 추출
-  kyobo       교보문고 스크래핑 (검색·상세·URL 수집·통합 수집)
+  book_scrap  외부 도서 사이트 스크래핑 (검색·상세·URL 수집·통합 수집)
   codes       도서 코드 정규화·파싱·표시 (D-001)
   forms       도서 추가/수정 폼 헬퍼
   enrich      FastAPI 분류·임베딩 호출 + 통합 수집 파이프라인
-  cards       챗봇 카드 표시 정보
+  cards       챗봇 카드 표시 정보 · "더 보기" 코드 문자열
+  synonyms    검색 동의어(한·영 표기) 관리 · 검색어 확장 · AI 추출
 """
 
-from .cards import book_cards_payload
-from .codes import code_label, normalize_book_code, parse_book_codes
+from .cards import book_cards_payload, book_list_codes_query
+from .codes import code_label, compact_codes, normalize_book_code, parse_book_codes, parse_code_query
 from .enrich import (
     auto_classify_book,
     classify_category,
@@ -35,13 +36,27 @@ from .forms import (
     link_codes,
     relink_book,
 )
-from .kyobo import (
+from .book_scrap import (
     clean_toc_artifacts,
     fetch_book_info,
-    fetch_kyobo_book_detail,
-    fetch_kyobo_book_info,
-    fetch_kyobo_candidates,
+    fetch_scrap_book_detail,
+    fetch_scrap_book_info,
+    fetch_scrap_candidates,
     scrape_from_url,
+)
+from .synonyms import (
+    SynonymError,
+    all_groups,
+    book_text,
+    canonical_term,
+    delete_group,
+    extract_and_save,
+    groups_for_text,
+    new_terms_only,
+    save_group,
+    schedule_extract,
+    search_term_groups,
+    suggest_synonyms,
 )
 from .thumbnails import bulk_refresh_thumbnails, save_thumbnail, start_bulk_thumbnail_refresh
 from .titles import extract_edition_info, extract_publication_year
@@ -50,20 +65,22 @@ __all__ = [
     "assign_book_list_fields",
     "auto_classify_book",
     "book_cards_payload",
+    "book_list_codes_query",
     "bulk_refresh_thumbnails",
     "classify_category",
     "classify_difficulty",
     "clean_toc_artifacts",
     "code_label",
+    "compact_codes",
     "collect_book_data",
     "create_book_list",
     "extract_book_form",
     "extract_edition_info",
     "extract_publication_year",
     "fetch_book_info",
-    "fetch_kyobo_book_detail",
-    "fetch_kyobo_book_info",
-    "fetch_kyobo_candidates",
+    "fetch_scrap_book_detail",
+    "fetch_scrap_book_info",
+    "fetch_scrap_candidates",
     "find_duplicate_booklist",
     "generate_embedding",
     "get_author_publisher",
@@ -71,6 +88,19 @@ __all__ = [
     "link_codes",
     "normalize_book_code",
     "parse_book_codes",
+    "parse_code_query",
+    "search_term_groups",
+    "SynonymError",
+    "all_groups",
+    "book_text",
+    "canonical_term",
+    "delete_group",
+    "extract_and_save",
+    "groups_for_text",
+    "new_terms_only",
+    "save_group",
+    "schedule_extract",
+    "suggest_synonyms",
     "refresh_embedding",
     "relink_book",
     "run_book_pipeline",

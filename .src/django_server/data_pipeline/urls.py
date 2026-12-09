@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views, views_kyobo
+from . import views, views_scrap
 
 app_name = "pipeline"
 
@@ -23,15 +23,17 @@ urlpatterns = [
     *_job_urls("classify", "classify/", "classify_run", "classify_stream"),
     *_job_urls("year", "year/", "year_run", "year_stream"),
     *_job_urls("category", "category/", "category_run", "category_stream"),
-    *_job_urls("kyobo", "kyobo/", "kyobo_run", "kyobo_stream"),
+    *_job_urls("scrap", "scrap/", "scrap_run", "scrap_stream"),
+    *_job_urls("synonym", "synonym/", "synonym_run", "synonym_stream"),
+    path("books/", views.select_books_api, name="select_books"),
     path("classify/apply/", views.classify_apply, name="classify_apply"),
     path("category/apply/", views.category_apply, name="category_apply"),
-    path("candidates/search/", views_kyobo.search_book_candidates, name="candidates_search"),
-    path("candidates/apply/", views_kyobo.apply_book_candidate, name="candidates_apply"),
-    path("thumbnails/scan/", views_kyobo.scan_thumbnails, name="thumbnails_scan"),
-    path("thumbnails/clean/", views_kyobo.clean_thumbnails, name="thumbnails_clean"),
-    path("kyobo/candidates/", views_kyobo.get_kyobo_candidates, name="kyobo_candidates"),
-    path("kyobo/apply/", views_kyobo.apply_kyobo_candidate, name="kyobo_apply"),
-    path("kyobo/dismiss/", views_kyobo.dismiss_kyobo_candidates, name="kyobo_dismiss"),
-    path("kyobo/reset/", views_kyobo.reset_kyobo_candidates, name="kyobo_reset"),
+    path("candidates/search/", views_scrap.search_book_candidates, name="candidates_search"),
+    path("candidates/apply/", views_scrap.apply_book_candidate, name="candidates_apply"),
+    path("thumbnails/scan/", views_scrap.scan_thumbnails, name="thumbnails_scan"),
+    path("thumbnails/clean/", views_scrap.clean_thumbnails, name="thumbnails_clean"),
+    path("scrap/candidates/", views_scrap.get_scrap_candidates, name="scrap_candidates"),
+    path("scrap/apply/", views_scrap.apply_scrap_candidate, name="scrap_apply"),
+    path("scrap/dismiss/", views_scrap.dismiss_scrap_candidates, name="scrap_dismiss"),
+    path("scrap/reset/", views_scrap.reset_scrap_candidates, name="scrap_reset"),
 ]

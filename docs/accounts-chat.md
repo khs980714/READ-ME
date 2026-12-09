@@ -20,6 +20,7 @@
 | `chat_sessions` | chat | `user_id` **또는** `anon_key` (둘 다 있으면 CHECK 위반), `title`, `last_active_at`(메시지 저장 시에만 갱신) |
 | `chat_messages` | chat | `role`, `content`, `question_type`(분석기 intent 9종), `blocks`(응답 봉투 JSON). 인덱스 `(session_id, created_at)` |
 | `chat_recommendations` | chat | assistant 메시지별 추천 도서 |
+| `chat_usage` | chat | 사용자·날짜별 LLM 토큰 누적 (`user_id` NULL = 비로그인 합계). 세션을 지워도 남음. UNIQUE `(user_id, date)` |
 
 설계 판단 요약
 - Custom User 모델로 바꾸지 않고 연결 테이블(`user_social_accounts`)을 둔다.
@@ -44,7 +45,7 @@
 
 ## 3. 교육과정 · 기수 · 계정 관리
 
-- 계정 관리 `/members/`, 교육과정 편집 `/members/courses/` (관리자 전용). 예전 주소 `/accounts/manage/`로 들어오면 새 주소로 리다이렉트한다. `/manage/`는 도서 관리가 쓰고 있어서 쓰지 않았다.
+- 계정 관리 `/members/`, 교육과정 편집 `/members/courses/`, 챗봇 사용량 `/members/usage/` (관리자 전용). 예전 주소 `/accounts/manage/`로 들어오면 새 주소로 리다이렉트한다. `/manage/`는 도서 관리가 쓰고 있어서 쓰지 않았다.
 - 체크박스로 여러 명을 골라 교육과정과 기수(1~999)를 한 번에 배정한다. 매니저는 배정 대상에서 빠진다.
 - 필터: 교육과정(미지정 포함) · 기수 · 역할. 필터를 바꾸면 페이지를 새로 불러오지 않고 fetch 결과로 목록만 바꾼다 (`history.pushState`).
 - 역할을 매니저로 바꾸면 교육과정 `매니저` · 기수 `0`이 된다. 기존 과정이 있던 사용자는 재확인 배너를 거친다. 매니저를 수강생으로 바꾸면 교육과정을 비우고, 다음 접속 때 본인이 고른다.

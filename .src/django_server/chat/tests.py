@@ -13,7 +13,7 @@ from django.test import TestCase, override_settings
 
 from books.models import Author, Book, BookList, Publisher
 
-from .models import ChatMessage, ChatRecommendation, ChatSession
+from .models import ChatMessage, ChatRecommendation, ChatSession, ChatUsage
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 
@@ -42,7 +42,7 @@ class ChatApiTest(TestCase):
         pub = Publisher.objects.create(name="출판사")
         cls.bl1 = BookList.objects.create(title="Do it! 점프 투 장고", author=author, publisher=pub, difficulty="입문")
         cls.bl2 = BookList.objects.create(title="파이썬 웹 프로그래밍", author=author, publisher=pub, difficulty="중급")
-        # bulk_create: post_save 시그널(교보 수집 파이프라인 스레드)을 피함
+        # bulk_create: post_save 시그널(외부 도서 수집 파이프라인 스레드)을 피함
         Book.objects.bulk_create([
             Book(book_code="D-021", book_list=cls.bl1), Book(book_code="D-022", book_list=cls.bl1),
             Book(book_code="D-023", book_list=cls.bl1), Book(book_code="D-090", book_list=cls.bl2),
@@ -92,6 +92,38 @@ class ChatApiTest(TestCase):
         headers = post.call_args.kwargs["headers"]
         self.assertEqual(headers["X-Internal-Token"], "secret-token")
         self.assertEqual(len(headers["X-Owner-Key"]), 32)
+
+    def test_book_table_more_ids_become_code_search_link(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        from .envelope import enrich_envelope
+        env = {"schema_version": "rf-1", "intent": "keyword_search", "format": "book_table", "blocks": [
+            {"type": "book_table", "keyword": "장고", "total": 12,
+             "rows": [{"book_list_id": self.bl2.pk}], "more_ids": [self.bl2.pk, self.bl1.pk, 99999]}]}
+        block = enrich_envelope(env)["blocks"][0]
+        self.assertNotIn("more_ids", block)
+        url = urlsplit(block["more_url"])
+        self.assertEqual(url.path, "/")
+        self.assertEqual(parse_qs(url.query)["q"], ["D-090, D-021~D-023"])   # 챗봇 순서 · 연속 코드는 범위로
+
+    @mock.patch("config.model_server.httpx.post")
+    def test_usage_accumulates_per_day_and_survives_session_delete(self, post):
+        resp = self._ok(self.bl1.pk)
+        data = resp.json()
+        data["meta"] = {"usage": {"input_tokens": 1200, "output_tokens": 300, "llm_calls": 2}}
+        post.return_value = _response(data)
+        self._send()
+        self._send("다른 책은?")
+        row = ChatUsage.objects.get(user__isnull=True)
+        self.assertEqual((row.requests, row.input_tokens, row.output_tokens), (2, 2400, 600))
+        ChatSession.objects.filter(pk=self.sid).delete()
+        self.assertTrue(ChatUsage.objects.filter(pk=row.pk).exists())
+
+    @mock.patch("config.model_server.httpx.post")
+    def test_failed_reply_records_no_usage(self, post):
+        post.side_effect = httpx.ConnectError("down")
+        self._send()
+        self.assertFalse(ChatUsage.objects.exists())
 
     @mock.patch("config.model_server.httpx.post")
     def test_history_comes_from_db_and_excludes_previous_recommendations(self, post):
@@ -201,3 +233,86 @@ class ChatApiTest(TestCase):
         res = self._send(sid=uuid.uuid4())
         self.assertEqual((res.status_code, res.json()["error"]), (409, "session_limit"))
         self.assertEqual(self._send("이어서 질문").status_code, 200)   # 기존 세션은 계속 사용
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+class ChatQueryStatTest(TestCase):
+    """AI 챗봇 질문 통계 — 채팅 삭제와 무관하게 남고, 주제는 검색 동의어 대표 표기로 합쳐짐."""
+
+    def setUp(self):
+        cache.clear()
+
+    def test_record_and_summary(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from chat import query_stats
+        from chat.models import ChatQueryStat
+
+        meta = {"analysis": {"intent": "keyword_search", "keywords": ["파이썬", "python", "  백엔드 "],
+                             "domains": ["웹 개발"], "level": "입문", "is_followup": False}}
+        query_stats.record(meta, [{"book_list_id": 7}, {"book_list_id": "x"}])
+        query_stats.record({"analysis": {"intent": "nope", "keywords": ["Python"]}}, None)
+        query_stats.record(None, None)   # 분석이 없어도 질문 수는 셈
+        old = ChatQueryStat.objects.create(date=timezone.localdate() - timedelta(days=40), intent="compare")
+
+        row = ChatQueryStat.objects.order_by("id").first()
+        self.assertEqual(row.topics, ["Python", "백엔드"])
+        self.assertEqual(row.book_ids, [7])
+
+        d = query_stats.summary("30d")
+        self.assertEqual(d["total"], 3)
+        self.assertEqual(d["topics"][:2], [{"name": "Python", "count": 2}, {"name": "백엔드", "count": 1}])
+        intents = {r["key"]: (r["name"], r["count"]) for r in d["intents"]}
+        self.assertEqual(intents["keyword_search"], ("도서 목록 조회", 1))
+        self.assertEqual(intents[""], ("분류 없음", 2))
+        self.assertEqual(d["levels"].get("입문"), 1)
+        self.assertEqual(len(d["daily"]), 30)
+        self.assertEqual(query_stats.summary("all")["total"], 4)
+        day = old.date.isoformat()
+        self.assertEqual(query_stats.summary(start=day, end=day)["total"], 1)
+
+    def test_group_snapshot_and_filter(self):
+        from accounts.models import Course, SocialAccount
+        from accounts.tests import make_discord_user
+        from chat import query_stats
+        from chat.models import ChatQueryStat
+
+        be = Course.objects.create(name="백엔드")
+        fe = Course.objects.create(name="프론트엔드")
+        s1, a1 = make_discord_user("q-s1", course=be)
+        a1.cohort = 1
+        a1.save()
+        s2, a2 = make_discord_user("q-s2", course=be)
+        a2.cohort = 2
+        a2.save()
+        s3, _ = make_discord_user("q-s3", course=fe)
+        mgr, ma = make_discord_user("q-mgr", role=SocialAccount.Role.MANAGER, course=Course.manager_course())
+        ma.cohort = 0
+        ma.save()
+
+        for user in (s1, s1, s2, s3, mgr, None):
+            query_stats.record({"analysis": {"intent": "keyword_search", "keywords": ["Python"]}}, None, user)
+
+        row = ChatQueryStat.objects.filter(role="manager").get()
+        self.assertEqual(row.cohort, 0)
+        # 질문 뒤 기수가 바뀌어도 기록은 질문 당시 값
+        a1.cohort = 3
+        a1.save()
+        self.assertEqual(ChatQueryStat.objects.filter(course=be, cohort=1).count(), 2)
+
+        total = lambda **kw: query_stats.summary("30d", **kw)["total"]
+        self.assertEqual(total(), 6)
+        self.assertEqual(total(group="manager"), 1)
+        self.assertEqual(total(group=str(be.pk)), 3)
+        self.assertEqual(total(group=str(be.pk), cohort="1"), 2)
+        self.assertEqual(total(group=str(be.pk), cohort="2"), 1)
+        self.assertEqual(total(group=str(fe.pk)), 1)
+        self.assertEqual(total(group="none"), 1)          # 비로그인
+        self.assertEqual(total(group="bogus", cohort="1"), 6)   # 알 수 없는 값은 전체
+        self.assertEqual(total(group="manager", cohort="1"), 1)  # 기수는 교육과정에만
+        self.assertEqual(query_stats.summary(group=str(be.pk), cohort="1")["group"], {"group": str(be.pk), "cohort": 1})
+
+        opts = {c["name"]: c["cohorts"] for c in query_stats.group_options()["courses"]}
+        self.assertEqual(opts, {"백엔드": [1, 2, 3], "프론트엔드": []})

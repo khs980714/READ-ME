@@ -15,13 +15,13 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 
 | URL | 권한 | 설명 |
 |---|---|---|
-| `/` | 공개 | 도서 목록 (`?q=` 제목·저자·도서 코드, `?difficulty=`, `?category=`) |
+| `/` | 공개 | 도서 목록 (`?q=` 제목·부제·저자·도서 코드, 단어마다 한·영 동의어 포함(python→파이썬), 단어끼리 AND — 여러 코드는 쉼표·범위로 `D-021~D-023, D-090` 정확히 일치·입력 순서, `?difficulty=`, `?category=`) |
 | `/books/<pk>/` | 공개 | 도서 상세 (비활성 도서는 404) |
 | `/chat/` | 공개 | AI 챗봇 (비로그인은 익명 쿠키 `readme_anon`로 24시간 보관) |
 | `/stats/` | 매니저 | 통계 |
 | `/manage/` · `/manage/add/` · `/manage/<pk>/edit/` | 매니저 | 도서 관리 · 추가 · 수정 |
 | `/pipeline/` | 매니저 | 데이터 관리 (수집·분류·임베딩 작업) |
-| `/members/` · `/members/courses/` | 관리자 | 계정 관리 · 교육과정 편집 (`/accounts/manage/`, `/accounts/courses/`는 리다이렉트) |
+| `/members/` · `/members/courses/` · `/members/usage/` | 관리자 | 계정 관리 · 교육과정 편집 · 개인별 AI 챗봇 사용량(토큰, `?period=today|7d|30d|all`) (`/accounts/manage/`, `/accounts/courses/`는 리다이렉트) |
 | `/accounts/login/` | Discord 로그인 | 관리자 로그인 |
 | `/accounts/onboarding/` | Discord 로그인 | 최초 가입 시 교육과정·기수 선택 |
 | `/accounts/discord/login/` · `/accounts/discord/callback/` | 공개 | Discord OAuth2 (`?next=` 같은 사이트 경로만 허용) |
@@ -86,7 +86,7 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 
 | URL | 요청 → 응답 |
 |---|---|
-| POST `/manage/scrape-url/` | `{url}` → `{status: "ok", data: {...}}` · `{status: "unsupported"}` (교보문고 링크만) · `{status: "error", message}` |
+| POST `/manage/scrape-url/` | `{url}` → `{status: "ok", data: {...}}` · `{status: "unsupported"}` (수집 대상 사이트 상세 링크만) · `{status: "error", message}` |
 | POST `/manage/<pk>/apply-thumbnail/` | `{thumbnail_url}` → `{ok, saved}` |
 | POST `/manage/<pk>/collect/` | `{force}` → `{ok, ...수집 결과}` |
 | POST `/manage/sync-thumbnails/` | → `{ok, message, total}` (백그라운드, 진행 중이면 `ok: false`) |
@@ -94,7 +94,7 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 
 ### 1-5. 데이터 관리 파이프라인 (매니저)
 
-작업 7종은 모두 같은 방식입니다: **run(POST) → `{job_id}` → stream(SSE) 구독 → 중단은 stop**.
+작업 8종은 모두 같은 방식입니다: **run(POST) → `{job_id}` → stream(SSE) 구독 → 중단은 stop**.
 
 | 작업 | run | stream | 대상 |
 |---|---|---|---|
@@ -104,7 +104,7 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 | 난이도 분류 | `/pipeline/classify/run/` | `/pipeline/classify/stream/<job_id>/` | 소개가 있는 도서 → **미리보기** |
 | 임베딩 | `/pipeline/embed/run/` | `/pipeline/embed/stream/<job_id>/` | 소개가 있는 도서 |
 | 연도 추출 | `/pipeline/year/run/` | `/pipeline/year/stream/<job_id>/` | 전체 |
-| 교보문고 후보 수집 | `/pipeline/kyobo/run/` (`{resume: true}`) | `/pipeline/kyobo/stream/<job_id>/` | 후보가 없는 도서 (화면 버튼 없음) |
+| 수집 후보 검색 | `/pipeline/scrap/run/` (`{resume: true}`) | `/pipeline/scrap/stream/<job_id>/` | 후보가 없는 도서 (화면 버튼 없음) |
 
 - run 응답: 200 `{job_id}` · 404 `{error}` (대상 없음) · 409 `{error}` (실행 중, body `{force: true}`로 다시 시작)
 - POST `/pipeline/stop/<job_id>/` → `{ok: true}` · 404
@@ -112,7 +112,7 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 
 | type | 필드 |
 |---|---|
-| `start` | `total` (`skipped` — 교보) |
+| `start` | `total` (`skipped` — 수집 후보) |
 | `progress` | `done, total, current` |
 | `step` | `title, step` (전체 파이프라인) |
 | `log` | `status: success\|error, title` + `messages` · `difficulty` · `categories` · `year` · `count` · `error` |
@@ -128,17 +128,17 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 | POST `/pipeline/classify/apply/` | `{items: [{book_list_id, difficulty}]}` → `{ok, applied}` |
 | POST `/pipeline/category/apply/` | `{items: [{book_list_id, categories: [이름]}]}` → `{ok, applied}` |
 
-교보문고 후보 · 썸네일 · 통계 카드:
+수집 후보 · 썸네일 · 통계 카드:
 
 | URL | 요청 → 응답 |
 |---|---|
 | GET `/pipeline/books-list/?type=uncollected\|no_category\|no_difficulty\|no_embedding` | `{books: [{title, book_code, url}]}` (최대 200) |
 | POST `/pipeline/candidates/search/` | `{book_list_id}` → `{candidates}` (화면에서 호출하지 않음) |
 | POST `/pipeline/candidates/apply/` | `{book_list_id, href}` → `{ok, updated_fields}` |
-| GET `/pipeline/kyobo/candidates/` | `{groups: [{book_list_id, book_title, book_codes, candidates: [{id, title, subtitle, href, edition_info}]}]}` |
-| POST `/pipeline/kyobo/apply/` | `{book_list_id, href}` → `{ok, updated_fields}` (상세 수집 후 덮어쓰기, 후보 삭제) |
-| POST `/pipeline/kyobo/dismiss/` | `{book_list_id}` → `{ok, deleted}` |
-| POST `/pipeline/kyobo/reset/` | → `{ok, deleted}` |
+| GET `/pipeline/scrap/candidates/` | `{groups: [{book_list_id, book_title, book_codes, candidates: [{id, title, subtitle, href, edition_info}]}]}` |
+| POST `/pipeline/scrap/apply/` | `{book_list_id, href}` → `{ok, updated_fields}` (상세 수집 후 덮어쓰기, 후보 삭제) |
+| POST `/pipeline/scrap/dismiss/` | `{book_list_id}` → `{ok, deleted}` |
+| POST `/pipeline/scrap/reset/` | → `{ok, deleted}` |
 | GET `/pipeline/thumbnails/scan/` | `{count, files}` (DB가 참조하지 않는 `thumbnails/` 파일) |
 | POST `/pipeline/thumbnails/clean/` | `{deleted, failed, files}` |
 

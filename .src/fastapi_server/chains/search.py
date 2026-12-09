@@ -13,6 +13,7 @@ from chains.retriever import (
     THRESHOLD_MAP,
     extract_certification_name,
     extract_exam_type,
+    exam_of,
     extract_search_keyword,
     filter_by_certification,
     filter_by_exam_type,
@@ -21,7 +22,7 @@ from chains.retriever import (
 from chains.toc import match_toc, toc_outline
 from config import settings
 from constants import LEVELS
-from db import fetch_book_context, find_by_codes, find_by_title, keyword_search, toc_candidates, vector_search
+from db import category_book_ids, fetch_book_context, find_by_codes, find_by_title, keyword_search, toc_candidates, vector_search
 from formats.registry import FORMATS
 from llm import get_embeddings
 from schemas.analysis import QueryAnalysis
@@ -37,9 +38,11 @@ class SearchResult:
     notices: list[str] = field(default_factory=list)       # 작성기에 전달할 서버 판단 (예: 난이도 대체)
     clarify_options: list[str] = field(default_factory=list)  # 제목이 모호할 때 되물을 후보 제목
     keyword: str = ""
-    table_ids: list[int] = field(default_factory=list)
+    table_ids: list[int] = field(default_factory=list)   # 챗봇에 보일 도서 (앞 KEYWORD_TABLE_LIMIT개)
+    table_all_ids: list[int] = field(default_factory=list)  # 일치한 전체 도서 — 도서 목록 링크 필터용
     table_total: int = 0
     hidden_old: int = 0          # 목록에서 숨긴 이전 연도판 수
+    followups: list[str] = field(default_factory=list)  # 서버 양식(book_table) 후속 질문 (없으면 기본값)
 
 
 # ── 벡터 검색 헬퍼 ────────────────────────────────────────────
@@ -104,7 +107,8 @@ async def _keyword_table(question: str, a: QueryAnalysis) -> SearchResult:
     ctx = await fetch_book_context(ids, desc_len=0)
     kept, dropped = latest_editions([ctx[i] for i in ids if i in ctx])
     ids = [b["book_list_id"] for b in kept]
-    res = SearchResult(format="book_table", keyword=keyword, table_ids=ids[:KEYWORD_TABLE_LIMIT], table_total=len(ids))
+    res = SearchResult(format="book_table", keyword=keyword, table_ids=ids[:KEYWORD_TABLE_LIMIT],
+                       table_all_ids=ids, table_total=len(ids))
     res.hidden_old = dropped
     return res
 
@@ -153,9 +157,40 @@ async def _goal(question: str, a: QueryAnalysis, exclude: set[int], limit: int) 
     return SearchResult(format="roadmap", candidates=await _with_context(_merge(*groups, exclude=exclude), limit))
 
 
+CERT_CATEGORY = "자격증"
+
+
+async def _cert_category() -> SearchResult:
+    """특정 시험을 말하지 않은 자격증 질문 ("자격증 대비 책 추천") → '자격증' 카테고리 도서 목록.
+
+    LLM·유사도를 쓰지 않으므로 몇 번을 물어도 같은 결과입니다 (난이도 → 최신 연도 → 제목 순,
+    시리즈별 최신판만). 키워드 검색과 같은 book_table 양식으로 보여줍니다.
+    """
+    ids = await category_book_ids(CERT_CATEGORY)
+    if not ids:
+        return SearchResult(format="cert_kit")
+    ctx = await fetch_book_context(ids, desc_len=0)
+    kept, dropped = latest_editions([ctx[i] for i in ids if i in ctx])
+    ids = [b["book_list_id"] for b in kept]
+    exams: list[str] = []
+    for b in kept:
+        e = exam_of(f"{b['title']} {b.get('edition') or ''}")
+        if e and e not in exams:
+            exams.append(e)
+    res = SearchResult(format="book_table", keyword=CERT_CATEGORY, table_ids=ids[:KEYWORD_TABLE_LIMIT],
+                       table_all_ids=ids, table_total=len(ids))
+    res.hidden_old = dropped
+    res.followups = [f"{e} 책 추천" for e in exams[:3]]
+    return res
+
+
 async def _cert(question: str, a: QueryAnalysis, exclude: set[int], limit: int) -> SearchResult:
     th = THRESHOLD_MAP["career_certification"]
     text = _query_text(question, a)
+    if not exam_of(text):   # 특정 시험 없음 → 자격증 카테고리 목록 (항상 같은 결과)
+        res = await _cert_category()
+        if res.table_ids:
+            return res
     emb = await get_embeddings(text, input_type="query")
     category = "자격증" if is_certification_query(text) else None
     books = await _vector("", th, limit, category=category, is_cert=True, embedding=emb)

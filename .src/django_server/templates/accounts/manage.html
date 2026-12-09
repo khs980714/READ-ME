@@ -66,6 +66,7 @@
     background: var(--primary-light); border: 1px solid #d9d2f5; font-size: 0.85rem;
   }
   .acct-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  .acct-header-actions { display: flex; gap: 6px; }
 
   /* 표 */
   .acct-table-wrap {
@@ -121,7 +122,10 @@
   <div>
     <h1 class="page-title">계정 관리</h1>
   </div>
-  <a href="{% url 'accounts:courses' %}" class="btn-sm btn-sm--ghost">교육과정 편집</a>
+  <div class="acct-header-actions">
+    <a href="{% url 'accounts:courses' %}" class="btn-sm btn-sm--ghost">교육과정 편집</a>
+    <a href="{% url 'accounts:usage' %}" class="btn-sm btn-sm--ghost">사용량</a>
+  </div>
 </section>
 
 {% for msg in messages %}

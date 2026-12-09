@@ -249,6 +249,37 @@ def keyword_search(keyword: str) -> list[int]:
             return [r[0] for r in cur.fetchall()]
 
 
+_CATEGORY_BOOKS_SQL = f"""
+    SELECT bl.id
+    FROM book_list bl
+    WHERE {_ACTIVE_EXISTS}
+      AND EXISTS (
+            SELECT 1 FROM book_list_categories blc JOIN categories c ON c.id = blc.category_id
+            WHERE blc.book_list_id = bl.id AND c.name = %(name)s
+      )
+    ORDER BY
+      CASE bl.difficulty {_LEVEL_CASE} ELSE {len(LEVELS)} END,
+      bl.publication_year DESC NULLS LAST, bl.title, bl.id
+"""
+
+
+def fetch_synonym_groups() -> list[list[str]]:
+    """검색 동의어 묶음 (Django가 관리하는 search_synonyms). 동기 함수 — chains/keywords.py가 TTL 캐시로 호출."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT terms FROM search_synonyms")
+            return [[str(t) for t in r[0]] for r in cur.fetchall() if isinstance(r[0], list)]
+
+
+@_in_thread
+def category_book_ids(name: str) -> list[int]:
+    """카테고리(정확히 일치)에 속한 비치 도서 → book_list_id 목록 (난이도·최신순, 항상 같은 순서)."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(_CATEGORY_BOOKS_SQL, {"name": name})
+            return [r[0] for r in cur.fetchall()]
+
+
 @_in_thread
 def find_by_codes(codes: list[str]) -> list[int]:
     """도서 코드(D-001 등) → book_list_id. 같은 책의 다른 코드는 하나로 합침."""

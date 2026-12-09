@@ -38,10 +38,11 @@
   }
 
   /* ── 탭 전환 ─────────────────────────────────────────────── */
-  document.querySelectorAll(".tab-btn").forEach(btn => {
+  // 도서 통계 보기(#bookStats) 안의 탭만 — AI 챗봇 통계(#chatStats)는 chat_stats.js가 따로 처리
+  document.querySelectorAll("#bookStats .tab-btn").forEach(btn => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll("#bookStats .tab-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll("#bookStats .tab-panel").forEach(p => p.classList.remove("active"));
       btn.classList.add("active");
       document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
     });

@@ -19,6 +19,7 @@
     border-bottom: 1px solid var(--border);
   }
   .form-section:last-of-type { border-bottom: none; }
+  .form-help { font-size: 0.82rem; color: var(--text-muted); line-height: 1.6; margin: -10px 0 12px; }
   .form-section-title {
     font-size: 0.88rem;
     font-weight: 700;
@@ -318,7 +319,7 @@
       <label class="form-label" for="scrapeUrl">링크 입력</label>
       <div style="display:flex; gap:8px; align-items:center;">
         <input class="form-input" type="url" id="scrapeUrl" name="source_url"
-               placeholder="교보문고 링크를 붙여넣으세요." style="flex:1;"
+               placeholder="도서 상세 페이지 링크를 붙여넣으세요." style="flex:1;"
                value="{{ form_data.source_url|default:'' }}">
         <button type="button" class="btn-primary" id="scrapeBtn"
                 style="flex-shrink:0; white-space:nowrap;">수집</button>
@@ -453,6 +454,23 @@
     </div>
     {% endif %}
 
+    <!-- 검색 동의어 (전체 공용 표 — 이 책의 제목·부제·소개에 나오는 것만 표시) -->
+    <div class="form-section">
+      <p class="form-section-title">검색 동의어</p>
+      <p class="form-help">
+        "python"으로 찾아도 "파이썬" 제목이 나오도록 묶는 한·영 표기예요. 도서 목록 검색과 AI 챗봇이 함께 쓰는 공용 표라,
+        여기서 고치면 다른 책 검색에도 반영돼요.
+        {% if mode == "add" %}도서를 추가하면 AI가 이 책의 용어를 찾아 자동으로 넣어요.{% else %}제목·소개를 바꿔 저장하면 AI가 다시 찾아 넣어요.{% endif %}
+      </p>
+      {{ synonym_groups|json_script:"synonym-groups" }}
+      <div data-synonym-editor
+           data-groups="synonym-groups"
+           data-csrf="{{ csrf_token }}"
+           data-save-url="{% url 'books:synonym_save' %}"
+           data-delete-url="{% url 'books:synonym_delete' 0 %}"
+           data-suggest-url="{% url 'books:synonym_suggest' %}"></div>
+    </div>
+
     <!-- 설정 -->
     <div class="form-section">
       <p class="form-section-title">설정</p>
@@ -483,4 +501,5 @@
 
 {% block extra_js %}
 <script src="{% static 'js/book_form.js' %}"></script>
+<script src="{% static 'js/synonym_editor.js' %}"></script>
 {% endblock %}

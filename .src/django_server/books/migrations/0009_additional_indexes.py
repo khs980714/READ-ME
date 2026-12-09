@@ -14,6 +14,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("books", "0008_book_embeddings_vector_index"),
+        ("chat", "0001_initial"),   # chat_messages 인덱스를 만들므로 chat 테이블이 먼저 있어야 함
     ]
 
     operations = [

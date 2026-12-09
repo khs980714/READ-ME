@@ -305,3 +305,48 @@
   text-align: center;
   padding: 24px 0;
 }
+
+/* ── 보기 전환: 도서 통계 / AI 챗봇 통계 ───────────────────── */
+.stats-header--switch { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.view-switch {
+  display: inline-flex; padding: 4px; gap: 4px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-sm);
+}
+.view-btn {
+  padding: 8px 18px; border: none; border-radius: 7px; background: transparent; cursor: pointer;
+  font: inherit; font-size: .88rem; font-weight: 700; color: var(--text-muted); transition: background .15s, color .15s;
+}
+.view-btn:hover { color: var(--primary); }
+.view-btn.active { background: var(--primary); color: #fff; }
+.stats-view[hidden] { display: none; }
+
+/* ── AI 챗봇 통계 ──────────────────────────────────────────── */
+.period-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 18px; }
+.period-btn {
+  height: 34px; padding: 0 14px; border-radius: 8px; cursor: pointer;
+  font: inherit; font-size: .84rem; font-weight: 600;
+  background: var(--surface); color: var(--text-sub); border: 1.5px solid var(--border);
+}
+.period-btn:hover { border-color: #cfc8ec; color: var(--primary); }
+.period-btn.active { background: var(--primary-light); border-color: var(--primary); color: var(--primary); }
+.period-sep { width: 1px; height: 22px; background: var(--border); margin: 0 6px; }
+.period-date {
+  height: 34px; padding: 0 10px; border: 1.5px solid var(--border); border-radius: 8px;
+  font: inherit; font-size: .84rem; color: var(--text); background: var(--surface);
+}
+.period-date:focus { outline: none; border-color: var(--primary); }
+.period-tilde { color: var(--text-muted); }
+.group-bar { margin-bottom: 10px; }
+.group-bar-label { font-size: .84rem; font-weight: 600; color: var(--text-sub); margin-right: 4px; }
+.group-select { min-width: 160px; cursor: pointer; }
+.period-label { margin-left: 6px; font-size: .82rem; color: var(--text-muted); }
+.chat-chart-wrap { position: relative; height: 340px; }
+.chat-chart-wrap--tall { height: 460px; }
+.chat-two-col { display: grid; grid-template-columns: 3fr 2fr; gap: 16px; }
+@media (max-width: 860px) { .chat-two-col { grid-template-columns: 1fr; } }
+.chat-empty {
+  margin-top: 16px; padding: 18px; text-align: center; font-size: .88rem; color: var(--text-muted);
+  background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius);
+}
+.chat-empty[hidden] { display: none; }
+#chatStats.is-loading .tab-panel, #chatStats.is-loading .summary-grid { opacity: .5; }

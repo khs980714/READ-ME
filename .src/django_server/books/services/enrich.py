@@ -9,7 +9,7 @@ import threading
 from config import model_server
 
 from ..models import BookList, Category
-from .kyobo import fetch_book_info
+from .book_scrap import fetch_book_info
 from .thumbnails import save_thumbnail
 
 logger = logging.getLogger(__name__)
@@ -73,11 +73,12 @@ def run_booklist_pipeline(
 ) -> list[dict] | None:
     """도서 데이터 수집 파이프라인 (BookList 단위 중복 방지):
 
-    1. 교보문고 스크래핑 (description·thumbnail·toc 중 비어있는 필드만 채움)
+    1. 외부 도서 사이트 스크래핑 (description·thumbnail·toc 중 비어있는 필드만 채움)
     2. LLM 난이도 분류 (difficulty 없을 때만, description 기반)
-    3. 임베딩 생성 (embedding 없을 때만)
+    3. 검색 동의어 추출 (description 있을 때, 새 표기만 표에 합침)
+    4. 임베딩 생성 (embedding 없을 때만)
 
-    return_candidates=True이면 교보문고 후보 목록을 반환합니다 (없으면 []).
+    return_candidates=True이면 수집 후보 목록을 반환합니다 (없으면 []).
     """
     from ..models import BookEmbedding
 
@@ -98,7 +99,7 @@ def run_booklist_pipeline(
         or not book_list.toc
     )
     if needs_collect:
-        _log("도서 정보 수집 중 (교보문고)...")
+        _log("도서 정보 수집 중 (외부 도서 사이트)...")
         info, candidates = fetch_book_info(
             book_list.title, author_name, return_candidates=True
         )
@@ -131,7 +132,18 @@ def run_booklist_pipeline(
     if update_fields:
         book_list.save(update_fields=update_fields)
 
-    # 3) 임베딩 생성 — 이미 존재하면 건너뜀
+    # 3) 검색 동의어 — 이 책에 나오는 기술 용어의 한·영 표기 (실패해도 파이프라인은 계속)
+    if book_list.description:
+        _log("검색 동의어 추출 중...")
+        try:
+            from .synonyms import extract_and_save
+            added = extract_and_save(book_list)
+            if added:
+                _log("동의어 추가: " + " / ".join(", ".join(g) for g in added))
+        except Exception as exc:
+            logger.warning("동의어 추출 오류 (book_list_id=%s): %s", book_list.pk, exc)
+
+    # 4) 임베딩 생성 — 이미 존재하면 건너뜀
     try:
         embedding_exists = BookEmbedding.objects.filter(book_list=book_list).exists()
     except Exception:

@@ -147,6 +147,36 @@ _CERTIFICATION_KEYWORDS = re.compile(
 )
 
 
+# 시험 이름 판별 (앞에서부터 먼저 맞는 것). 산업기사를 기사보다 먼저 검사합니다.
+_EXAM_PATTERNS: list[tuple[str, re.Pattern]] = [(name, re.compile(p, re.IGNORECASE)) for name, p in [
+    ("정보처리산업기사", r"정보처리\s*산업기사|정처산기"),
+    ("정보처리기사", r"정보처리\s*기사|정처기"),
+    ("정보보안기사", r"정보보안\s*(?:산업)?기사"),
+    ("빅데이터분석기사", r"빅데이터\s*분석\s*기사|빅분기"),
+    ("ADsP", r"ADsP|데이터\s*분석\s*준전문가"),
+    ("SQLD", r"SQLD|SQL\s*개발자|SQL\s*자격"),
+    ("AWS 자격증", r"AWS\s*(?:공인|SAA|솔루션)"),
+    ("리눅스마스터", r"리눅스\s*마스터"),
+    ("컴퓨터활용능력", r"컴퓨터\s*활용|컴활"),
+    ("AI 비즈니스 TEST", r"AI\s*비즈니스\s*TEST"),
+    ("ITQ", r"\bITQ\b"),
+    ("MOS", r"\bMOS\b"),
+]]
+
+
+def exam_of(text: str) -> str | None:
+    """제목·질문에서 시험 이름을 찾습니다. 없으면 None.
+
+    예) "2025 시대에듀 유선배 SQL개발자(SQLD) 과외노트" → "SQLD"
+        "자격증 대비 책 추천해줘" → None (특정 시험 없음)
+    """
+    for name, pat in _EXAM_PATTERNS:
+        if pat.search(text or ""):
+            return name
+    m = _CERT_NAME_RE.search(text or "")
+    return m.group() if m else None
+
+
 def is_certification_query(question: str) -> bool:
     """질문이 자격증 취득 관련인지 판별합니다 (취업·포트폴리오와 구분)."""
     return bool(

@@ -10,10 +10,17 @@
 {% block content %}
 <div class="stats-container">
 
-  <!-- 페이지 헤더 -->
-  <div class="stats-header">
-    <h1 class="stats-title">도서 통계</h1>
+  <!-- 페이지 헤더 + 보기 전환 (도서 통계 / AI 챗봇 통계, 주소 #chat으로 바로 열 수 있음) -->
+  <div class="stats-header stats-header--switch">
+    <h1 class="stats-title" id="statsTitle">도서 통계</h1>
+    <div class="view-switch" role="tablist" aria-label="통계 종류">
+      <button type="button" class="view-btn active" data-view="book" role="tab" aria-selected="true">도서 통계</button>
+      <button type="button" class="view-btn" data-view="chat" role="tab" aria-selected="false">AI 챗봇 통계</button>
+    </div>
   </div>
+
+  <!-- ════════ 도서 통계 ════════ -->
+  <div class="stats-view" id="bookStats">
 
   <!-- 요약 카드 -->
   <div class="summary-grid">
@@ -112,6 +119,112 @@
     </div>
   </div>
 
+  </div><!-- /#bookStats -->
+
+  <!-- ════════ AI 챗봇 통계 (static/js/chat_stats.js, 처음 열 때 불러옴) ════════ -->
+  <div class="stats-view" id="chatStats" hidden>
+    <div class="period-bar group-bar" id="chatGroupBar">
+      <span class="group-bar-label">그룹</span>
+      <select id="chatGroup" class="period-date group-select" aria-label="그룹">
+        <option value="">전체</option>
+        <option value="manager">매니저</option>
+        {% for c in chat_groups.courses %}
+        <option value="{{ c.id }}">{{ c.name }}</option>
+        {% endfor %}
+        <option value="none">소속 없음 (미지정·비로그인)</option>
+      </select>
+      <select id="chatCohort" class="period-date group-select" aria-label="기수" hidden>
+        <option value="">전체 기수</option>
+      </select>
+    </div>
+    <div class="period-bar" id="chatPeriodBar">
+      {% for value, label in chat_periods %}
+      <button type="button" class="period-btn{% if value == chat_default_period %} active{% endif %}" data-period="{{ value }}">{{ label }}</button>
+      {% endfor %}
+      <span class="period-sep"></span>
+      <input type="date" id="chatStart" class="period-date" aria-label="시작일">
+      <span class="period-tilde">~</span>
+      <input type="date" id="chatEnd" class="period-date" aria-label="종료일">
+      <button type="button" class="period-btn" id="chatRangeApply">조회</button>
+      <span class="period-label" id="chatRangeLabel"></span>
+    </div>
+
+    <div class="summary-grid">
+      <div class="summary-card">
+        <div class="sc-label">질문 수</div>
+        <div class="sc-value" id="c-total">—</div>
+        <div class="sc-sub" id="c-total-sub">기간 내 질문</div>
+      </div>
+      <div class="summary-card">
+        <div class="sc-label">하루 평균</div>
+        <div class="sc-value" id="c-avg">—</div>
+        <div class="sc-sub">질문 수 ÷ 기간 일수</div>
+      </div>
+      <div class="summary-card">
+        <div class="sc-label">가장 많이 물은 주제</div>
+        <div class="sc-value" id="c-top-topic-cnt">—</div>
+        <div class="sc-sub" id="c-top-topic">—</div>
+      </div>
+      <div class="summary-card">
+        <div class="sc-label">가장 많은 질문 유형</div>
+        <div class="sc-value" id="c-top-intent-cnt">—</div>
+        <div class="sc-sub" id="c-top-intent">—</div>
+      </div>
+    </div>
+
+    <div class="tab-nav">
+      <button class="tab-btn active" data-tab="topic">주제</button>
+      <button class="tab-btn" data-tab="intent">질문 유형</button>
+      <button class="tab-btn" data-tab="domain">카테고리 · 난이도</button>
+      <button class="tab-btn" data-tab="daily">기간별 추이</button>
+      <button class="tab-btn" data-tab="book">많이 추천된 도서</button>
+    </div>
+
+    <div class="tab-panel active" id="ctab-topic">
+      <div class="card">
+        <div class="card-title">주제별 질문 수</div>
+        <div class="card-sub">질문에서 찾은 기술·주제 키워드 (파이썬·Python처럼 같은 뜻의 표기는 검색 동의어 기준으로 합침) · 한 질문에 여러 주제가 있을 수 있음</div>
+        <div class="chat-chart-wrap chat-chart-wrap--tall"><canvas id="chatTopicChart"></canvas></div>
+      </div>
+    </div>
+    <div class="tab-panel" id="ctab-intent">
+      <div class="card">
+        <div class="card-title">질문 유형</div>
+        <div class="card-sub">챗봇 질문 분석기가 나눈 유형</div>
+        <div class="chat-chart-wrap"><canvas id="chatIntentChart"></canvas></div>
+      </div>
+    </div>
+    <div class="tab-panel" id="ctab-domain">
+      <div class="chat-two-col">
+        <div class="card">
+          <div class="card-title">카테고리</div>
+          <div class="card-sub">질문이 해당한 도서 카테고리</div>
+          <div class="chat-chart-wrap"><canvas id="chatDomainChart"></canvas></div>
+        </div>
+        <div class="card">
+          <div class="card-title">난이도</div>
+          <div class="card-sub">질문에 난이도가 언급된 경우</div>
+          <div class="chat-chart-wrap"><canvas id="chatLevelChart"></canvas></div>
+        </div>
+      </div>
+    </div>
+    <div class="tab-panel" id="ctab-daily">
+      <div class="card">
+        <div class="card-title">기간별 질문 수</div>
+        <div class="card-sub">날짜별 질문 수 (기간이 길면 주 단위로 묶음)</div>
+        <div class="chat-chart-wrap"><canvas id="chatDailyChart"></canvas></div>
+      </div>
+    </div>
+    <div class="tab-panel" id="ctab-book">
+      <div class="card">
+        <div class="card-title">많이 추천된 도서 Top 15</div>
+        <div class="card-sub">챗봇 응답에 나온 횟수 (삭제된 도서는 제외)</div>
+        <div class="chat-chart-wrap chat-chart-wrap--tall"><canvas id="chatBookChart"></canvas></div>
+      </div>
+    </div>
+    <p class="chat-empty" id="chatEmpty" hidden>이 기간에 기록된 질문이 없습니다. 통계는 이 기능을 추가한 뒤의 질문부터 쌓입니다.</p>
+  </div>
+
 </div>
 
 <!-- 도서 목록 팝오버 -->
@@ -132,12 +245,15 @@
 
 {% block extra_js %}
 {{ difficulties|json_script:"difficulty-order" }}
+{{ chat_groups|json_script:"chat-groups" }}
 <script>
   const STATS_API_URL       = "{% url 'books:stats_api' %}";
   const STATS_BOOKS_API_URL = "{% url 'books:stats_books_api' %}";
   const BOOK_DETAIL_BASE    = "{% url 'books:detail' pk=0 %}".replace("/0/", "/");
+  const CHAT_STATS_API_URL  = "{% url 'books:chat_stats_api' %}";
 </script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/wordcloud@1.2.2/src/wordcloud2.js"></script>
 <script src="{% static 'js/stats.js' %}"></script>
+<script src="{% static 'js/chat_stats.js' %}"></script>
 {% endblock %}

@@ -69,7 +69,8 @@ class BookTableBlock(BaseModel):
     keyword: Text(40) = ""
     total: int = 0
     rows: Annotated[list[TableRow], _cap(30)]
-    more_url: OptText(200) = None
+    more_ids: Annotated[list[int], _cap(300)] = []   # "도서 목록에서 더 보기" 대상 — 링크는 Django가 도서 코드로 만듦
+    more_url: OptText(200) = None   # 예전 저장본 호환 (/?q=키워드)
 
 
 class LadderStep(BaseModel):

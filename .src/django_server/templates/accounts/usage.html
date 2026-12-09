@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}AI 챗봇 사용량 — READ:ME{% endblock %}
+
+{% block extra_css %}
+<style>
+  .acct-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  .btn-sm {
+    display: inline-block; padding: 7px 14px; border: none; border-radius: 6px; background: var(--primary);
+    color: #fff; font-size: 0.84rem; font-weight: 600; cursor: pointer; white-space: nowrap; font-family: inherit;
+  }
+  .btn-sm--ghost { background: transparent; color: var(--text-sub); border: 1.5px solid var(--border); }
+  .btn-sm--ghost:hover { background: var(--bg) !important; }
+
+  .acct-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .acct-summary { display: flex; gap: 8px; flex-wrap: wrap; }
+  .acct-chip {
+    font-size: 0.8rem; font-weight: 600; color: var(--text-sub);
+    background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 3px 11px;
+  }
+  .acct-chip b { color: var(--text); }
+  .period-tabs { display: flex; gap: 4px; }
+  .period-tab {
+    font-size: 0.82rem; font-weight: 600; color: var(--text-sub); text-decoration: none;
+    border: 1.5px solid var(--border); border-radius: 18px; padding: 4px 12px; background: var(--surface);
+  }
+  .period-tab:hover { border-color: var(--primary); color: var(--primary); }
+  .period-tab.is-active { background: var(--primary); border-color: var(--primary); color: #fff; }
+
+  .acct-table-wrap {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow-x: auto;
+  }
+  .acct-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  .acct-table thead { background: var(--bg); }
+  .acct-table th {
+    padding: 12px 14px; text-align: left; font-size: 0.8rem; font-weight: 700;
+    color: var(--text-muted); border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  .acct-table td { padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .acct-table tbody tr:last-child td { border-bottom: none; }
+  .acct-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .acct-table .num-total { font-weight: 700; }
+  .acct-table tr.row-anon td { background: var(--bg); color: var(--text-sub); }
+  .acct-user { display: flex; align-items: center; gap: 10px; min-width: 150px; }
+  .acct-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+  .acct-name { font-weight: 600; }
+  .acct-handle { font-size: 0.78rem; color: var(--text-muted); }
+  .acct-course { font-weight: 600; white-space: nowrap; }
+  .acct-none { color: var(--text-muted); font-size: 0.82rem; }
+  .acct-date { font-size: 0.8rem; color: var(--text-sub); white-space: nowrap; }
+  .acct-empty { padding: 40px; text-align: center; color: var(--text-muted); }
+  .usage-note { margin-top: 10px; font-size: 0.78rem; color: var(--text-muted); line-height: 1.6; }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="page-header acct-header">
+  <div>
+    <h1 class="page-title">AI 챗봇 사용량</h1>
+  </div>
+  <a href="{% url 'accounts:manage' %}" class="btn-sm btn-sm--ghost">← 계정 관리</a>
+</section>
+
+<div class="acct-toolbar">
+  <div class="acct-summary">
+    <span class="acct-chip">사용자 <b>{{ totals.users|intcomma }}</b>명</span>
+    <span class="acct-chip">질문 <b>{{ totals.requests|intcomma }}</b>건</span>
+    <span class="acct-chip">총 토큰 <b>{{ totals.total_tokens|intcomma }}</b></span>
+  </div>
+  <nav class="period-tabs" aria-label="기간">
+    {% for value, label in periods %}
+    <a href="?period={{ value }}" class="period-tab{% if value == period %} is-active{% endif %}"
+       {% if value == period %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+</div>
+
+<div class="acct-table-wrap">
+  {% if rows or anon %}
+  <table class="acct-table">
+    <thead>
+      <tr>
+        <th>사용자</th><th>교육과정</th>
+        <th class="num">질문 수</th><th class="num">입력 토큰</th><th class="num">출력 토큰</th>
+        <th class="num">합계</th><th>마지막 사용</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td>
+          {% if r.account %}
+          <div class="acct-user">
+            <img src="{{ r.account.avatar_url }}" alt="" class="acct-avatar" width="32" height="32">
+            <div>
+              <div class="acct-name">{{ r.account.name }}</div>
+              <div class="acct-handle">@{{ r.account.username }}</div>
+            </div>
+          </div>
+          {% else %}
+          <div class="acct-name">{{ r.django_user.username|default:"삭제된 사용자" }}</div>
+          <div class="acct-handle">Discord 연동 없음</div>
+          {% endif %}
+        </td>
+        <td>{% if r.account.course %}<span class="acct-course">{{ r.account.course_label }}</span>{% else %}<span class="acct-none">미지정</span>{% endif %}</td>
+        <td class="num">{{ r.requests|intcomma }}</td>
+        <td class="num">{{ r.input_tokens|intcomma }}</td>
+        <td class="num">{{ r.output_tokens|intcomma }}</td>
+        <td class="num num-total">{{ r.total_tokens|intcomma }}</td>
+        <td class="acct-date">{{ r.last_used|date:"Y-m-d H:i" }}</td>
+      </tr>
+      {% endfor %}
+      {% if anon %}
+      <tr class="row-anon">
+        <td><div class="acct-name">비로그인 사용자</div><div class="acct-handle">전체 합계</div></td>
+        <td><span class="acct-none">-</span></td>
+        <td class="num">{{ anon.requests|intcomma }}</td>
+        <td class="num">{{ anon.input_tokens|intcomma }}</td>
+        <td class="num">{{ anon.output_tokens|intcomma }}</td>
+        <td class="num num-total">{{ anon.total_tokens|intcomma }}</td>
+        <td class="acct-date">{{ anon.last_used|date:"Y-m-d H:i" }}</td>
+      </tr>
+      {% endif %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="acct-empty">{{ period_label }} 동안 AI 챗봇 사용 기록이 없습니다.</p>
+  {% endif %}
+</div>
+<p class="usage-note">
+  응답 생성에 쓴 LLM(질문 분석·답변 작성) 토큰을 질문 1건마다 합산합니다. 응답에 실패한 질문은 포함되지 않습니다.
+  대화를 삭제해도 사용량 기록은 남습니다.
+</p>
+{% endblock %}

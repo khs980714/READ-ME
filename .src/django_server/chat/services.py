@@ -27,6 +27,7 @@ from config import model_server
 
 from .envelope import collect_book_ids, enrich_envelope  # noqa: F401  (기존 import 경로 유지)
 from .limits import RateLimited, check_rate_limit  # noqa: F401
+from . import query_stats, usage
 from .models import ChatMessage, ChatRecommendation, ChatSession
 
 logger = logging.getLogger(__name__)
@@ -178,6 +179,8 @@ def send_message(owner: Owner, session_id: uuid.UUID, text: str, client_ip: str 
         if created:
             session.delete()
         raise
+    usage.record(owner.user, data.get("meta"))
+    query_stats.record(data.get("meta"), data.get("recommendations"), owner.user)   # 채팅을 지워도 남는 통계
     return session, message_json(reply)
 
 

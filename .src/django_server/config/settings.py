@@ -60,6 +60,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "django.contrib.humanize",   # 사용량 화면 숫자 천 단위 구분(intcomma)
     # 프로젝트 앱
     "books.apps.BooksConfig",
     "chat.apps.ChatConfig",
@@ -240,6 +241,8 @@ ADMIN_DISCORD_USERNAMES = {name.lower() for name in _env_list("ADMIN_DISCORD_USE
 
 # ── External services ─────────────────────────────────────────
 MODEL_SERVER_URL = os.getenv("MODEL_SERVER_URL", "http://localhost:8001")
+# 도서 정보 수집 대상 사이트 도메인 (search./product. 하위 도메인 사용). 비우면 수집 기능 비활성
+BOOK_SCRAP_DOMAIN = os.getenv("BOOK_SCRAP_DOMAIN", "")
 # Django → FastAPI 내부 호출 인증 토큰 (FastAPI와 같은 값). config/model_server.py 참고
 INTERNAL_API_TOKEN = os.getenv("INTERNAL_API_TOKEN", "")
 CHAT_MODEL_TIMEOUT = float(os.getenv("CHAT_MODEL_TIMEOUT", "60"))      # 챗봇 응답 대기 상한(초)

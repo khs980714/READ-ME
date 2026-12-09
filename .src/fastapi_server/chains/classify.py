@@ -1,12 +1,12 @@
-"""도서 난이도·카테고리 자동 분류 체인 (Django 도서 등록·데이터 관리 파이프라인이 호출).
+"""도서 난이도·카테고리 자동 분류 · 검색 동의어 추출 체인 (Django 도서 등록·데이터 관리 파이프라인이 호출).
 
-프롬프트: prompts/classify/difficulty.md, prompts/classify/category.md
+프롬프트: prompts/classify/difficulty.md, category.md, synonyms.md
 """
 
 from langchain_core.messages import HumanMessage
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
-from chains.llm_json import load_prompt_file, render_prompt
+from chains.llm_json import load_prompt_file, parse_json_object, render_prompt
 from constants import CATEGORIES, LEVELS
 from llm import get_llm
 
@@ -23,6 +23,11 @@ _DIFFICULTY_PROMPT = render_prompt(load_prompt_file("classify/difficulty.md").rs
 _CATEGORY_PROMPT = render_prompt(load_prompt_file("classify/category.md").rstrip("\n"), {
     "categories": "\n".join(f"- {c}" for c in CATEGORIES),
 })
+_SYNONYMS_PROMPT = load_prompt_file("classify/synonyms.md").rstrip("\n")
+
+SYNONYM_MAX_GROUPS = 5
+SYNONYM_MAX_TERMS = 4
+SYNONYM_TERM_MAX_LEN = 30
 
 
 def _is_rate_limit(exc: BaseException) -> bool:
@@ -77,3 +82,38 @@ async def classify_difficulty(title: str, description: str, reviews: list[str]) 
 
 async def classify_category(title: str, description: str) -> list[str]:
     return parse_categories(await _call_llm(category_prompt(title, description)))
+
+
+def synonyms_prompt(title: str, subtitle: str, description: str) -> str:
+    return render_prompt(_SYNONYMS_PROMPT, {
+        "title": title, "subtitle": subtitle or "(없음)", "description": description[:800] or "(없음)",
+    })
+
+
+def parse_synonym_groups(raw: str, source_text: str) -> list[list[str]]:
+    """LLM 응답 → 동의어 묶음. 표기 2개 이상 · 길이 제한 · 도서 글에 실제로 나오는 표기가 있는 묶음만."""
+    try:
+        groups = parse_json_object(raw).get("groups") or []
+    except ValueError:
+        return []
+    text = (source_text or "").lower()
+    out: list[list[str]] = []
+    for g in groups if isinstance(groups, list) else []:
+        if not isinstance(g, list):
+            continue
+        terms: list[str] = []
+        for t in g:
+            t = " ".join(str(t).split())
+            if 0 < len(t) <= SYNONYM_TERM_MAX_LEN and t.lower() not in (x.lower() for x in terms):
+                terms.append(t)
+        terms = terms[:SYNONYM_MAX_TERMS]
+        if len(terms) >= 2 and any(t.lower() in text for t in terms):   # 지어낸 용어 방지
+            out.append(terms)
+        if len(out) >= SYNONYM_MAX_GROUPS:
+            break
+    return out
+
+
+async def extract_synonyms(title: str, subtitle: str, description: str) -> list[list[str]]:
+    raw = await _call_llm(synonyms_prompt(title, subtitle, description))
+    return parse_synonym_groups(raw, f"{title} {subtitle} {description}")
