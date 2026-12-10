@@ -1,0 +1,19 @@
+{
+	auto_https off
+}
+
+:80 {
+	encode gzip
+
+	handle /media/* {
+		root * /srv
+		file_server
+	}
+
+	handle {
+		reverse_proxy backend:8000 {
+			header_up X-Forwarded-Proto https   # 외부는 항상 HTTPS → Django의 SECURE_PROXY_SSL_HEADER와 맞춤
+			flush_interval -1                   # SSE(챗봇 스트리밍, 작업 진행률) 즉시 전달
+		}
+	}
+}
