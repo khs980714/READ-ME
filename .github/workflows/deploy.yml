@@ -1,0 +1,41 @@
+name: Deploy to khs-server
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, khs-server]
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: /srv/read-me
+    steps:
+      - name: Pull latest
+        run: |
+          git fetch origin main
+          git reset --hard origin/main
+
+      - name: Backup DB before migrate
+        run: ./scripts/backup_db.sh
+
+      - name: Build & restart
+        run: |
+          docker compose -f docker-compose.prod.yml up -d --build --remove-orphans
+          docker image prune -f
+
+      - name: Health check
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS -o /dev/null http://localhost:8080/ && echo "OK" && exit 0
+            sleep 5
+          done
+          echo "헬스 체크 실패"
+          docker compose -f docker-compose.prod.yml logs --tail 100 backend
+          exit 1
