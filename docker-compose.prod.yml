@@ -101,7 +101,7 @@ services:
     ports:
       - "127.0.0.1:8080:80"
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
       - media_vol:/srv/media:ro
       - caddy_data:/data
     depends_on:
