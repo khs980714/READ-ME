@@ -44,3 +44,7 @@ test/
 
 # 로컬 전용 메모
 todo.md
+
+# 데이터
+media.tar.gz
+readme.dump
