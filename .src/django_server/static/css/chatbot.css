@@ -445,7 +445,7 @@
 .cb-table td:last-child { text-align: right; }
 .cb-table thead th:last-child { text-align: right; }
 
-/* 세로 스텝퍼 (로드맵 전용 — 순서가 있는 단계) */
+/* 세로 스텝퍼 (로드맵 전용 — 순서가 있는 단계). 로드맵 화면 세부는 아래 "로드맵 (roadmap)" 구역 */
 .cb-steps { list-style: none; margin: 0; padding: 0; }
 .cb-step { position: relative; display: flex; gap: 12px; padding-bottom: 14px; }
 .cb-step:last-child { padding-bottom: 0; }
@@ -460,6 +460,24 @@
 .cb-step-head { display: flex; gap: 8px; align-items: center; min-height: 24px; }
 .cb-step-title { font-weight: 700; font-size: 0.92rem; }
 .cb-step-sub { margin: 2px 0 6px; font-size: 0.84rem; color: var(--text-sub); line-height: 1.5; }
+
+/* 로드맵 (roadmap): 세로 단계 + 단계마다 도서 카드 캐러셀 */
+.cb-roadmap { padding: 20px; }
+.cb-roadmap-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.cb-roadmap-target { margin: 0; font-size: 1.1rem; font-weight: 700; }
+.cb-roadmap-count { flex-shrink: 0; font-size: 0.82rem; color: var(--text-sub); }
+.cb-roadmap .cb-step { gap: 14px; padding-bottom: 22px; }
+.cb-roadmap .cb-step:last-child { padding-bottom: 0; }
+.cb-roadmap .cb-step-dot { flex-basis: 30px; height: 30px; font-size: 0.88rem; background: var(--surface); color: var(--primary); border: 2px solid var(--primary); }
+.cb-roadmap .cb-step:first-child .cb-step-dot { background: var(--primary); color: #fff; }
+.cb-roadmap .cb-step:not(:last-child)::before { left: 14px; top: 36px; bottom: 4px; background: #d9d3ef; }
+.cb-roadmap .cb-step-head { min-height: 30px; }
+.cb-roadmap .cb-step-title { font-size: 1rem; }
+.cb-roadmap-books { margin: 4px 0 0 -2px; }   /* 카드 캐러셀 (book_cards와 같은 slideCard) */
+@media (max-width: 768px) {
+  .cb-roadmap { padding: 16px 14px; }
+  .cb-roadmap .cb-step { gap: 10px; }
+}
 
 /* 수준별 묶음 (level_ladder) — 번호 없는 일반 카드 묶음 */
 .cb-level-group + .cb-level-group { margin-top: 6px; }
@@ -549,7 +567,6 @@ summary.cb-tocfull-chapter::before {
 .cb-cards-block { min-width: 0; }
 .cb-cards-block > .cb-panel-title { padding: 0 2px; }
 .cb-cards-block > .cb-link-btn { margin: 0 2px; }
-.cb-step-body .cb-carousel { margin: 4px 0 0 -2px; }
 .cb-carousel { position: relative; min-width: 0; }
 .cb-carousel-track {
   display: flex; gap: 14px; overflow-x: auto; overscroll-behavior-x: contain;

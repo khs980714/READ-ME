@@ -3,9 +3,11 @@
     docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_blocks -v
 """
 
+import asyncio
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -61,6 +63,26 @@ class SanitizeTest(unittest.TestCase):
         stages = blocks[1]["stages"]
         self.assertEqual(len(stages), 1)          # 후보 외 책만 있던 단계 제거
         self.assertEqual(stages[0]["order"], 1)   # 순번 다시 매김
+
+    def test_roadmap_empty_stage_does_not_drop_block(self):
+        """LLM이 책 없는 단계를 섞어도 로드맵은 남고 그 단계만 지워짐."""
+        raw = {"blocks": [
+            {"type": "roadmap", "stages": [
+                {"title": "1", "items": [{"book_list_id": 1}]},
+                {"title": "2", "items": [{"book_list_id": 2}]},
+                {"title": "빈 단계", "items": []},
+            ]},
+        ]}
+        blocks, _ = sanitize(raw, "roadmap", {1, 2})
+        self.assertEqual([s["title"] for s in blocks[0]["stages"]], ["1", "2"])
+        blocks, _ = sanitize({"blocks": [{"type": "roadmap", "stages": [{"title": "빈", "items": []}]}]}, "roadmap", set())
+        self.assertNotIn("roadmap", [b["type"] for b in blocks])
+
+    def test_roadmap_ignores_old_how_field(self):
+        """예전 저장본·LLM이 how를 보내도 오류 없이 무시 (화면에 읽는 방법을 표시하지 않음)."""
+        block = BlockAdapter.validate_python({"type": "roadmap", "stages": [
+            {"title": "t", "how": "sequential", "items": [{"book_list_id": 1}]}]})
+        self.assertNotIn("how", block.model_dump()["stages"][0])
 
     def test_declined_empty_main_becomes_notice(self):
         raw = {"blocks": [
@@ -184,9 +206,111 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(block.more_ids, list(range(1, 41)))
         self.assertEqual(book_table("x", [1, 2], 2)["blocks"][1]["more_ids"], [])
 
+    def test_wants_order_switches_to_roadmap(self):
+        """'순서대로·뭐부터'면 goal/specific/level은 roadmap. intent 값은 그대로."""
+        for intent in ("goal_oriented", "specific_search", "level_based"):
+            a = QueryAnalysis(intent=intent, wants_order=True, confidence=0.9)
+            self.assertEqual(pick_format(a), "roadmap")
+            self.assertEqual(a.intent, intent)
+        # 순서를 묻지 않으면 기존 양식
+        self.assertEqual(pick_format(QueryAnalysis(intent="level_based", confidence=0.9)), "level_ladder")
+        # 자격증은 '뭐부터'여도 cert_kit, 서버 양식도 그대로
+        self.assertEqual(pick_format(QueryAnalysis(intent="career_certification", wants_order=True)), "cert_kit")
+        self.assertEqual(pick_format(QueryAnalysis(intent="keyword_search", wants_order=True)), "book_table")
+        # 되묻기 판단이 먼저
+        a = QueryAnalysis(intent="specific_search", wants_order=True, missing_info=["관심 분야"], confidence=0.3)
+        self.assertEqual(pick_format(a), "clarify")
+
+    def test_order_regex(self):
+        from chains.query_analyzer import _ORDER_RE
+        for q in ("백엔드 개발자로 취업하고 싶어. 뭐부터 읽어야 해?", "SQL 입문부터 중급까지 순서대로 알려줘",
+                  "정처기 책 뭐부터 봐?", "파이썬 로드맵", "어디서부터 시작해야 할지", "단계별로 알려줘"):
+            self.assertTrue(_ORDER_RE.search(q), q)
+        for q in ("SQL 초급 책 추천", "입문부터 중급까지 책", "장고 책 있어?"):
+            self.assertFalse(_ORDER_RE.search(q), q)
+
+    def test_stage_queries_clipped(self):
+        a = QueryAnalysis.model_validate({"stage_queries": ["Java 입문", "", "Java 입문", "a", "b", "c", "d"]})
+        self.assertEqual(a.stage_queries, ["Java 입문", "a", "b", "c"])
+        self.assertFalse(QueryAnalysis.model_validate({}).wants_order)
+
     def test_server_formats(self):
         self.assertEqual(pick_format(QueryAnalysis(intent="keyword_search")), "book_table")
         self.assertEqual(pick_format(QueryAnalysis(intent="out_of_scope")), "notice")
+
+
+class GoalSearchTest(unittest.TestCase):
+    """로드맵 단계별 검색 (_vector·keyword_search·fetch_book_context mock)."""
+
+    BOOKS = {  # id → (제목, 난이도)
+        1: ("아는 만큼 보이는 백엔드 개발", "입문"), 2: ("이것이 취업을 위한 백엔드 개발이다", "초급"),
+        3: ("백엔드 실무 지식", "중급"), 4: ("주니어 백엔드 개발자", "중급"),
+        5: ("혼자 공부하는 자바", "입문"), 6: ("자바의 정석", "초급"), 7: ("모던 자바 인 액션", "중급"),
+        8: ("스프링 부트 핵심 가이드", "중급"), 9: ("유니티 C# 스크립팅 마스터하기", "중급"),
+        10: ("CSS 완벽 가이드", "초급"), 11: ("이것이 취업을 위한 컴퓨터 과학이다 with CS 기술", "초급"),
+        12: ("Spring Boot in Action", "중급"),
+    }
+    VECTOR = {  # 검색어 → 유사도 순 결과
+        "백엔드 개요": [1, 2, 3, 4],
+        "자바 입문": [2, 5, 6, 7],        # 2는 앞 단계가 이미 가져감
+        "스프링 부트": [8],
+        "SQL 중급 튜닝": [9],             # 벡터 점수만 높은 엉뚱한 책
+        "CS 면접": [10, 11],               # CSS ≠ CS
+    }
+    TITLE = {"스프링": [8, 12], "Spring": [12]}   # 제목 검색 (벡터가 놓친 12를 보충)
+
+    async def _vector(self, text, threshold, limit, **kw):
+        return [{"book_list_id": i, "score": 0.5} for i in self.VECTOR.get(text, [])][:limit]
+
+    async def _keyword(self, term):
+        return self.TITLE.get(term, [])
+
+    async def _context(self, ids, **kw):
+        return {i: {"book_list_id": i, "title": self.BOOKS[i][0], "subtitle": "", "edition": "",
+                    "difficulty": self.BOOKS[i][1], "publication_year": 2024, "description": "",
+                    "categories": [], "copies": 1} for i in ids if i in self.BOOKS}
+
+    def _run(self, a, exclude=frozenset()):
+        from chains import search
+        with mock.patch.object(search, "_vector", self._vector), \
+                mock.patch.object(search, "keyword_search", self._keyword), \
+                mock.patch.object(search, "expand_terms", lambda t, *x: list(t) + (["Spring"] if "스프링" in t else [])), \
+                mock.patch.object(search, "fetch_book_context", self._context):
+            return asyncio.run(search._goal("q", a, set(exclude), 12))
+
+    def test_each_stage_gets_its_own_books(self):
+        a = QueryAnalysis(intent="goal_oriented", stage_queries=["백엔드 개요", "자바 입문", "스프링 부트"])
+        res = self._run(a, exclude={3})
+        self.assertEqual([c["book_list_id"] for c in res.candidates], [1, 2, 4, 5, 6, 7, 8, 12])
+        self.assertEqual(res.format, "roadmap")
+        self.assertIn("1단계 '백엔드 개요': id [1, 2, 4]", res.notices[0])   # 제외 도서(3) 없음
+        self.assertIn("2단계 '자바 입문': id [5, 6, 7]", res.notices[0])     # 앞 단계 책(2) 중복 없음
+        self.assertIn("3단계 '스프링 부트': id [8, 12]", res.notices[0])     # 제목 검색으로 보충
+
+    def test_off_topic_books_are_dropped(self):
+        """단계 주제어가 없는 책은 벡터 점수가 높아도 뺌 → 그 단계는 '없음'."""
+        a = QueryAnalysis(intent="level_based", stage_queries=["자바 입문", "SQL 중급 튜닝", "CS 면접"])
+        res = self._run(a)
+        self.assertIn("2단계 'SQL 중급 튜닝': id 없음", res.notices[0])
+        self.assertIn("3단계 'CS 면접': id [11]", res.notices[0])            # CSS 책은 CS가 아님
+        self.assertNotIn(9, [c["book_list_id"] for c in res.candidates])
+
+    def test_level_range_filter(self):
+        a = QueryAnalysis(intent="level_based", level_range=["입문", "입문"], stage_queries=["백엔드 개요", "자바 입문"])
+        res = self._run(a)
+        self.assertEqual([c["book_list_id"] for c in res.candidates], [1, 5])
+
+    def test_without_stage_queries_uses_question_search(self):
+        a = QueryAnalysis(intent="goal_oriented", keywords=["스프링 부트"], stage_queries=["자바 입문"])
+        res = self._run(a)
+        self.assertEqual([c["book_list_id"] for c in res.candidates], [8])
+        self.assertEqual(res.notices, [])
+
+    def test_core_terms(self):
+        from chains.search import _core_terms
+        self.assertEqual(_core_terms("SQL 중급 튜닝"), ["SQL"])
+        self.assertEqual(_core_terms("백엔드 프로젝트 및 포트폴리오"), ["백엔드"])
+        self.assertEqual(_core_terms("CS 면접·코딩 테스트"), ["CS", "면접", "코딩", "테스트"])
 
 
 class TocTest(unittest.TestCase):

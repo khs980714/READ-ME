@@ -33,13 +33,14 @@ Django: 봉투 저장(chat_messages.blocks, id만) → 도서 표시 값 채움(
 | `specific_search` | `book_cards` | 작성기 | 기술·주제 추천 |
 | `keyword_search` | `book_table` | 서버 | 키워드 일치 도서 표 (LLM 없음) |
 | `level_based` | `level_ladder` | 작성기 | 입문 → 고급 단계 |
-| `goal_oriented` | `roadmap` | 작성기 | 진로·목표 |
+| `goal_oriented` | `roadmap` | 작성기 | 진로·목표. `stage_queries`(단계별 검색어)마다 따로 검색 |
 | `career_certification` | `cert_kit` | 작성기 | 자격증·코딩테스트 (`retriever.is_certification_query`) |
 | `book_detail` | `book_detail` | 작성기 | 같은 제목 다른 판이 있으면 notice 추가 |
 | `toc_lookup` | `toc_match` / `toc_full` | 작성기 / 서버 | 책을 지목하면 DB 목차에서 직접 찾음 (`chains/toc.py`) |
 | `compare` | `comparison` | 작성기 | |
 | `out_of_scope` | `notice` | 서버 | |
 | (애매함) | `clarify` | 작성기 | 되묻기 |
+| `specific_search`·`level_based` + `wants_order` | `roadmap` | 작성기 | "뭐부터·순서대로·로드맵" (되묻기 판단 다음, intent 값은 그대로) |
 
 블록 순서·후보 수는 `formats/registry.py`의 `FORMATS`. 양식을 추가할 때는 `schemas/blocks.py` · `formats/registry.py` · `prompts/composer/formats/*.md` · `static/js/chatbot_blocks.js` 네 곳을 함께 고칩니다.
 

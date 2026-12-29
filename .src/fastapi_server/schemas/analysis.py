@@ -33,6 +33,8 @@ class QueryAnalysis(BaseModel):
     goal: str | None = None
     exam_type: Literal["필기", "실기"] | None = None
     missing_info: list[str] = Field(default_factory=list)
+    wants_order: bool = False                                  # 순서를 묻는 질문인가 ("뭐부터", "순서대로")
+    stage_queries: list[str] = Field(default_factory=list)     # 단계별 검색어 (쉬운 것부터, 최대 4)
     is_followup: bool = False
     is_rephrase: bool = False
     dissatisfaction_signal: bool = False
@@ -85,6 +87,11 @@ class QueryAnalysis(BaseModel):
     @classmethod
     def _missing(cls, v):
         return _str_list(v, 3)
+
+    @field_validator("stage_queries", mode="before")
+    @classmethod
+    def _stage_queries(cls, v):
+        return _str_list(v, 4)
 
     @field_validator("goal", mode="before")
     @classmethod

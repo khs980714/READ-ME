@@ -89,7 +89,9 @@ class RoadmapStage(BaseModel):
     order: int = 0
     title: Text(30)
     goal: Text(100) = ""
-    items: _refs(3)
+    # 빈 단계도 일단 받음 — LLM이 책 없는 단계를 하나 섞어도 로드맵 전체가 버려지지 않게.
+    # 빈 단계는 composer._sanitize_block이 지우고, 단계가 하나도 안 남으면 블록을 버림
+    items: Annotated[list[BookRef], _cap(3)] = []
 
 
 class RoadmapBlock(BaseModel):

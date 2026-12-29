@@ -30,7 +30,7 @@
   │
   ▼
 ① 분석기 (소형 모델, JSON)            ── prompts/analyzer.md
-   intent · format · domains · level · keywords · goal · missing_info · confidence
+   intent · format · domains · level · keywords · goal · missing_info · wants_order · stage_queries · confidence
   │
   ▼
 ② 검색 (코드)                          ── retriever.py
@@ -66,9 +66,9 @@
 | intent | 예시 질문 | 기본 format | 검색 전략 | 작성기 LLM |
 |---|---|---|---|---|
 | `keyword_search` | "AWS 책 있어?", "도커 책 목록" | `book_table` | ILIKE (제목·부제·카테고리) | ✗ (서버 생성) |
-| `specific_search` | "장고로 웹 만드는 책 추천해줘" | `book_cards` | 벡터 | ✓ |
+| `specific_search` | "장고로 웹 만드는 책 추천해줘" | `book_cards` | 벡터. 0건이면 보완 검색: 키워드만 낮춘 기준(0.28) → 제목 검색(동의어) → 분석기 분야(카테고리) 안 최근접 ("프론트엔드가 어려워" 같은 상위 개념어 대비, `level_based`도 동일) | ✓ |
 | `level_based` | "SQL 입문부터 중급까지 순서대로" | `level_ladder` | 벡터 + 난이도 필터 (여러 단계) | ✓ |
-| `goal_oriented` | "백엔드 개발자로 취업하고 싶어" | `roadmap` | 벡터 (목표 + 단계별 키워드 다중 쿼리) | ✓ |
+| `goal_oriented` | "백엔드 개발자로 취업하고 싶어" | `roadmap` | 분석기의 `stage_queries`(단계별 검색어, 쉬운 것부터 2~4개)마다 따로 검색 (단계당 `max(3, 후보수 // 단계수)`권, 앞 단계 책 제외). 단계 주제어(동의어 포함)가 제목·부제·카테고리·소개에 있는 책만 남기고, 벡터가 놓친 제목 일치 도서를 보충 (`search._stage_books`) → 단계별 후보 id를 [서버 안내]로 작성기에 전달. 검색어가 2개 미만이면 질문 + 키워드 다중 쿼리 (기존) | ✓ |
 | `career_certification` | "정보처리기사 실기 준비 책" | `cert_kit` | 벡터 + 자격증명/필기·실기 필터 (기존 로직) | ✓ |
 | `career_certification` (시험 미지정) | "자격증 대비 책 추천해줘" | `book_table` | 서버가 `자격증` 카테고리 전체를 목록으로 (LLM·유사도 없음 → 몇 번 물어도 같은 결과, 시험명 후속 질문 제안) | — |
 | **`book_detail`** (신규) | "혼자 공부하는 자바 어떤 책이야?", "D-121 무슨 책?" | `book_detail` | 제목/도서 코드 직접 조회 | ✓ |
@@ -81,15 +81,17 @@
 
 **판별 우선순위 (분석기 프롬프트에 그대로 넣음)**
 
+0. IT·개발·자격증·커리어와 무관 ("책 추천해줘"가 붙어도) → `out_of_scope`
 1. 도서 코드(`D-\d{3}`)나 특정 책 제목 1권을 지목 → `book_detail`
 2. 책 2권 이상을 지목하며 비교·선택 요청 → `compare`
 3. "~ 내용 나와?", "~ 다루는 책", "~ 챕터" 같이 **세부 주제·목차** 질문 → `toc_lookup`
-4. 조회·목록·"있어?" → `keyword_search`
-5. 수준 표현 → `level_based`
-6. 자격증·코딩테스트·면접 → `career_certification`
-7. 직무·진로 목표 → `goal_oriented`
-8. 기술명만 → `specific_search`
-9. IT·개발·자기계발과 무관 → `out_of_scope`
+4. 자격증·수험서·기출·코딩테스트·기술 면접·포트폴리오 준비 → `career_certification`
+5. 수준 표현 ("추천해줘"가 붙어도) → `level_based`
+6. 직무·진로 목표, "로드맵", "공부 순서" → `goal_oriented`
+7. 보유 여부·목록만 묻는 조회 ("있어?", "목록", "보여줘") → `keyword_search`
+8. 그 외 기술 추천·선택 ("추천해줘", "뭐가 좋아?") → `specific_search`
+
+> 2026-12-14: 조회(`keyword_search`)를 수준·자격증·범위 외보다 먼저 검사하던 순서 때문에 318문항 테스트에서 "○○ 책 추천해줘"의 60%가 목록 조회로 빠졌다 (추천 이유 없는 목록만 표시). 조회를 7번으로 내리고 "추천·알려줘가 있으면 조회가 아님"을 명시.
 
 ---
 
@@ -120,7 +122,7 @@
 | `book_cards` | 추천 카드 묶음 | `items[].book_list_id`, `reason` | 제목, 저자, 출판사, 난이도, 카테고리, 썸네일, 도서 코드 범위, 비치 권수, 상세 URL |
 | `book_table` | 키워드 검색 결과 (카드 캐러셀) | (서버 생성) | `rows` |
 | `level_ladder` | 수준별 단계 | `steps[].level`, `steps[].items[]` | 도서 정보 |
-| `roadmap` | 목표 기반 단계별 큐레이션 | `stages[].title`, `goal`, `items[]` | 도서 정보 |
+| `roadmap` | 목표·순서 기반 단계별 큐레이션 (세로 단계 + 단계마다 도서 카드 캐러셀) | `stages[].title`, `goal`, `items[]` | 도서 정보 |
 | `cert_kit` | 자격증 준비 세트 | `exam`, `sections[]`(필기/실기/기출), `sets[]`, `notes[]` | 도서 정보 |
 | `book_detail` | 단일 도서 상세 | `summary`, `target_reader[]`, `key_topics[]`, `toc_highlights[]` | 도서 정보 전체 |
 | `toc_match` | 목차 일치 결과 | `matches[].book_list_id`, `chapters[]`, `why` | 도서 정보 |
@@ -218,8 +220,8 @@ class LevelLadderBlock(BaseModel):
 class RoadmapStage(BaseModel):
     order: int
     title: str = Field(..., max_length=30)
-    goal: str = Field(..., max_length=80)
-    items: conlist(BookRef, min_length=1, max_length=3)
+    goal: str = Field(..., max_length=100)        # "마치면 ~할 수 있어요."
+    items: conlist(BookRef, max_length=3) = []   # 빈 단계는 composer._sanitize_block이 지움
 
 class RoadmapBlock(BaseModel):
     type: Literal["roadmap"] = "roadmap"
@@ -386,21 +388,29 @@ data: {"type":"done","question_type":"goal_oriented","recommendations":[...블�
 - goal: 목표 문장 또는 null ("백엔드 개발자 취업", "SQLD 합격")
 - exam_type: 필기 | 실기 | null
 - missing_info: 더 좋은 답을 위해 필요한 정보 (예: "관심 분야", "현재 수준", "선호 언어"). 없으면 []
+- wants_order: 무엇부터 볼지, 어떤 순서로 공부할지 묻는가 ("뭐부터", "순서대로", "단계별로", "로드맵"). LLM이 놓치면 `query_analyzer._ORDER_RE`가 보완
+- stage_queries: goal_oriented이거나 wants_order=true일 때만, 목표까지 2~4단계를 쉬운 것부터 나눈 단계별 검색어. 아니면 []
 - is_followup: 직전 대화에 이어지는 질문인가
 - is_rephrase: 직전 질문을 다시 묻는가
 - dissatisfaction_signal: "그거 말고", "다른 거", "별로" 같은 불만 표현이 있는가
 - confidence: 0~1
 
 ## intent 판별 우선순위 (위에서부터 먼저 맞는 것)
+0. IT·개발·자격증·개발자 커리어와 무관한 주제(경제·스포츠·요리·어학·일상·AI 서비스 사용법 상담 등) → out_of_scope
+   "책 추천해줘"가 붙어 있어도 주제가 IT가 아니면 out_of_scope
 1. 도서 코드나 책 제목 1권을 지목해 어떤 책인지·내용·대상을 물음 → book_detail
 2. 책 2권 이상을 지목해 비교·선택을 물음 → compare
 3. 특정 세부 주제가 "나오는지", "다루는 책", "몇 장에" 등 목차 수준을 물음 → toc_lookup
-4. 조회·목록·"있어?"·"보여줘" → keyword_search
-5. 수준 표현(입문·초보·중급·고급·"이미 ~할 줄 아는데"·"기초부터") → level_based
-6. 자격증·코딩테스트·면접·포트폴리오 준비 → career_certification
-7. 직무·진로 목표("~가 되고 싶어", "~로 취업") → goal_oriented
-8. 기술명만 있고 위에 해당 없음 → specific_search
-9. IT·개발·자기계발과 무관 → out_of_scope
+4. 자격증·시험명(정보처리기사, SQLD, 리눅스마스터, AWS 자격증 등)·수험서·기출·코딩테스트·기술 면접·CS 면접·포트폴리오 준비 → career_certification
+   ("시나공 정보처리기사 책", "기출문제 포함된 책", "포트폴리오 만들기 위한 책", "면접에 나오는 CS 정리 책"도 여기. 취업 목표라도 이런 준비물을 물으면 goal_oriented가 아님)
+5. 수준 표현(입문·초보·생초보·처음·기초·초급·중급·고급·심화·전문가·시니어·비전공자·"경험 없는"·"이미 ~할 줄 아는데"·"경력자인데") → level_based
+   **"추천해줘", "알려줘"가 붙어도 수준 표현이 있으면 level_based** (예: "SQL 입문 책 추천해줘", "리액트 고급 도서 알려줘", "코딩 처음인데 어떤 책부터?")
+6. 직무·진로 목표("~가 되고 싶어", "~로 취업", "로드맵", "공부 순서", "뭐부터 공부") → goal_oriented
+7. 보유 여부·목록만 묻는 조회 → keyword_search
+   "있어?", "있나요?", "목록", "조회", "보여줘"처럼 **책이 있는지·무엇이 있는지만** 물을 때만 해당
+8. 위 0~7에 해당하지 않는 기술·주제 추천·선택 요청("추천해줘", "알려줘", "뭐가 좋아?", "뭐 읽으면 좋을까", "공부할 책") → specific_search
+   ※ 7과 8의 구분: "추천", "좋은", "알려줘"가 있으면 keyword_search가 아닙니다. (예: "쿠버네티스 공부할 책 추천해줘" → specific_search, "쿠버네티스 책 있어?" → keyword_search)
+직전 대화에 이어지는 짧은 답(예: 되묻기에 대한 "백엔드(서버) 개발")이면 직전 질문과 합쳐 판단하고 is_followup=true.
 
 ## 예시
 질문: "D-121 무슨 책이야?"
@@ -571,7 +581,14 @@ blocks 순서: text → level_ladder → followups
 
 ---
 
-### 6-3. `roadmap` — 진로·목표 기반 (goal_oriented)
+### 6-3. `roadmap` — 진로·목표·순서 (goal_oriented, 또는 wants_order)
+
+> 2026-12-19 (작업지시서 Phase 1)
+> - 나오는 조건: `goal_oriented` + "뭐부터·순서대로·로드맵"을 물은 `specific_search`·`level_based` (`registry.pick_format`, 되묻기 판단 다음). intent 값은 그대로.
+> - 검색: 분석기(LLM)가 단계별 검색어 `stage_queries`를 만들고, 코드가 검색어마다 따로 찾아 앞 단계가 후보를 독차지하지 않게 함. 단계별 후보 id는 [서버 안내]로 작성기에 전달.
+> - 2026-12-20 보강: 짧은 검색어는 벡터 점수만으로 엉뚱한 책이 섞여서('SQL 중급 튜닝' → 유니티 책, 'Python 기초' → 네트워크 기초) 단계 주제어가 책 정보에 있는 책만 남김. 맞는 책이 없는 단계는 '없음' → 작성기가 만들지 않음. 작성기는 후보가 2권 이상인 단계에 2~3권. 단계별 읽는 방법(`how`: 한 권이면 충분해요 / 위에서부터 차례로 / 필요한 것부터 골라서)은 12-20 요청으로 제거 (예전 저장본에 남은 `how`는 무시). LLM이 빈 단계를 섞어도 로드맵 전체가 버려지지 않게 스키마는 빈 단계를 받고 정리 단계에서 지움.
+> - 작성기는 단계 이름·목표·책·이유를 채우고, 서버가 후보 밖 책·빈 단계를 지우고 번호를 다시 매김 (기존).
+> - 화면: 번호 붙은 세로 단계(헤더 "N단계 · 책 N권", 단계 제목·목표) + 단계마다 도서 추천(`book_cards`)과 같은 카드 캐러셀(`slideCard`). (12-19에는 한 줄 도서 행이었으나 12-20 요청으로 카드형으로 변경)
 
 **프롬프트**
 
@@ -580,50 +597,43 @@ blocks 순서: text → level_ladder → followups
 blocks 순서: text(공감·요약) → roadmap → text(조언) → followups
 - stages: 2~4단계. 권장 구성 = ① 개념·동기부여 ② 핵심 기술 ③ 실전·취업 준비.
   목표에 맞게 단계 이름을 바꿔도 됩니다. (예: 데이터 분석가 → "파이썬 기초 / 분석 도구 / 머신러닝")
-- 각 stage는 1~3권. 앞 단계일수록 쉬운 책.
-- goal: 이 단계를 끝내면 할 수 있는 것.
-- 마지막 text: 학원 과정과 병행하는 팁 2문장 (예: 수업 진도와 맞춰 읽기, 스터디).
+- 각 stage는 1~3권. 그 단계 후보 중 주제가 맞는 책이 2권 이상이면 2~3권을 담습니다 (1권은 맞는 책이 1권뿐이거나, 한 권으로 충분한 개요 단계일 때만).
+  앞 단계일수록 쉬운 책, 한 단계 안에서도 쉬운 책을 앞에. order는 1부터.
+- 후보의 제목·소개가 그 단계 주제와 맞지 않으면 넣지 않습니다 (예: SQL 단계에 게임 개발 책 금지).
+- goal: "마치면 ~할 수 있어요." 형태의 한 문장.
+- [서버 안내]에 단계별 후보가 있으면 그 순서를 기본으로 합니다. 후보가 "없음"인 단계는 만들지 않습니다.
+- reason: 그 단계에서 이 책이 맡는 역할을 "~해요."로 끝나는 짧은 한 문장 (예: "객체 지향의 기초를 다져요.").
+- 첫 text: 전체 순서를 한 문장으로 (예: "큰 그림을 먼저 잡고, 자바와 스프링을 익힌 뒤 면접 준비로 넘어가는 순서를 추천해요.").
+- 마지막 text: 학원 과정과 병행하는 팁 1~2문장 (예: "2단계는 수업 진도에 맞춰 읽으면 복습 효과가 커요.").
+- followups: 단계 책 목차, 특정 단계 책 더 보기, 다른 직무 로드맵 같은 다음 질문 3개.
+
+예시:
+{"schema_version":"rf-1","intent":"goal_oriented","format":"roadmap","blocks":[
+{"type":"text","content":"큰 그림을 먼저 잡고, 자바와 스프링을 익힌 뒤 면접 준비로 넘어가는 순서를 추천해요."},
+{"type":"roadmap","target":"백엔드 개발자 취업","stages":[
+{"order":1,"title":"백엔드 큰 그림","goal":"마치면 서버, DB, 배포가 어떻게 이어지는지 설명할 수 있어요.","items":[{"book_list_id":41,"reason":"백엔드 개발자가 다루는 영역을 한 권으로 훑어요."}]},
+{"order":2,"title":"자바와 스프링","goal":"마치면 REST API를 만들고 DB와 연결할 수 있어요.","items":[{"book_list_id":1,"reason":"객체 지향의 기초를 다져요."},{"book_list_id":22,"reason":"프로젝트 구조와 API 개발을 실습으로 익혀요."},{"book_list_id":88,"reason":"엔티티 설계와 연관관계를 정확히 이해해요."}]},
+{"order":3,"title":"취업 준비","goal":"마치면 CS 면접과 코딩 테스트에 답할 수 있어요.","items":[{"book_list_id":95,"reason":"운영체제와 네트워크 단골 질문을 정리해요."},{"book_list_id":133,"reason":"자바로 기출 유형을 풀어요."}]}]},
+{"type":"text","content":"2단계는 수업 진도에 맞춰 읽으면 복습 효과가 커요."},
+{"type":"followups","suggestions":["1단계 책 목차 보여줘","코딩 테스트 책 더 보기","AI 개발자 로드맵은?"]}]}
 ```
 
-**예시 출력** — "백엔드 개발자로 취업하고 싶어. 뭐부터 읽어야 해?"
-
-```json
-{
-  "schema_version": "rf-1", "intent": "goal_oriented", "format": "roadmap",
-  "blocks": [
-    {"type": "text", "content": "자바·스프링 기반 백엔드 취업을 목표로 하신다면, 전체 그림을 먼저 잡고 언어와 프레임워크를 익힌 뒤 면접 준비로 넘어가는 순서가 좋습니다."},
-    {"type": "roadmap", "target": "백엔드 개발자 취업", "stages": [
-      {"order": 1, "title": "백엔드 큰 그림", "goal": "서버·DB·배포가 어떻게 연결되는지 설명할 수 있다",
-       "items": [{"book_list_id": 41, "reason": "백엔드 개발자가 실제로 다루는 영역을 한 권으로 훑어봅니다."}]},
-      {"order": 2, "title": "자바와 스프링", "goal": "스프링 부트로 REST API와 DB 연동을 구현한다",
-       "items": [
-         {"book_list_id": 1, "reason": "자바 21까지 반영된 입문서로 객체 지향 기초를 다집니다."},
-         {"book_list_id": 22, "reason": "스프링 부트 프로젝트 구조와 API 개발을 실습 위주로 익힙니다."},
-         {"book_list_id": 88, "reason": "실무에서 쓰는 JPA로 엔티티 설계와 연관관계를 정확히 이해합니다."}
-       ]},
-      {"order": 3, "title": "취업 준비", "goal": "CS 면접과 코딩 테스트, 시스템 설계 질문에 답할 수 있다",
-       "items": [
-         {"book_list_id": 95, "reason": "운영체제·네트워크 등 CS 면접 단골 주제를 정리합니다."},
-         {"book_list_id": 33, "reason": "자바로 프로그래머스 유형을 풀며 코딩 테스트에 대비합니다."},
-         {"book_list_id": 70, "reason": "대규모 시스템 설계 면접의 사고 과정을 사례로 연습합니다."}
-       ]}
-    ]},
-    {"type": "text", "content": "2단계는 수업 진도와 맞춰 읽으면 복습 효과가 큽니다. 3단계 책은 동기들과 스터디로 나눠 읽는 것을 추천드립니다."},
-    {"type": "followups", "suggestions": ["MSA 책도 있어?", "코딩 테스트 책 더 보기", "리눅스 기초 책"]}
-  ]
-}
-```
-
-**렌더링** — 가로 타임라인(모바일은 세로)
+**렌더링** — 세로 단계 + 단계마다 도서 카드 캐러셀 (PC·모바일 동일, `chatbot_blocks.js` `renderRoadmap`)
 
 ```
- ●──────────────●──────────────●
- 1. 백엔드 큰 그림   2. 자바와 스프링      3. 취업 준비
- 서버·DB·배포 연결  REST API·DB 연동     CS 면접·코테·설계
- [아는 만큼 보이는   [혼자 공부하는 자바]   [이것이 취업을 위한 CS]
-  백엔드 개발]      [스프링 부트 핵심가이드] [프로그래머스 코테 자바]
-                   [자바 ORM 표준 JPA]    [대규모 시스템 설계 기초]
+백엔드 개발자 취업                                           3단계 · 책 6권
+ ①  백엔드 큰 그림
+ │   마치면 서버, DB, 배포가 어떻게 이어지는지 설명할 수 있어요.
+ │   [카드: 아는 만큼 보이는 백엔드 개발]
+ ②  자바와 스프링
+ │   마치면 REST API를 만들고 DB와 연결할 수 있어요.
+ │   [카드: 혼자 공부하는 자바] [카드: 스프링 부트 핵심 가이드] [카드: JPA] →
+ ③  취업 준비
+     [카드: 이것이 취업을 위한 컴퓨터 과학이다] [카드: 프로그래머스 코테] →
 ```
+카드 = 도서 추천(`book_cards`)과 같은 `slideCard` (표지·제목·저자·출판사·난이도·도서 코드·비치 권수·이유·상세 보기), 가로 캐러셀(드래그·스와이프·화살표).
+
+- 책이 없는 단계는 화면에서도 건너뜀
 
 ---
 
@@ -916,7 +926,7 @@ const RENDERERS = {
   book_cards:   renderBookCards,   // 가로 캐러셀 (드래그 + 좌우 화살표)
   book_table:   renderBookTable,   // book_cards와 같은 캐러셀
   level_ladder: renderLadder,      // 스텝퍼 + 단계별 캐러셀
-  roadmap:      renderRoadmap,     // 스텝퍼 + 단계별 캐러셀
+  roadmap:      renderRoadmap,     // 세로 단계 + 단계별 카드 캐러셀
   cert_kit:     renderCertKit,
   book_detail:  renderBookDetail,
   toc_match:    renderTocMatch,

@@ -28,6 +28,8 @@ _PROMPT = render_prompt(load_prompt_file("analyzer.md"), {
 ANALYZER_PROMPT_VERSION = prompt_version(_PROMPT)
 
 _LIST_RE = re.compile(r"(?:도서|책)\s*(?:조회|목록)|조회|(?:도서|책)\s*(?:이\s*)?있(?:어|나요|나|습니까|는지)|보여")
+# "순서대로·뭐부터" — LLM이 wants_order를 놓쳐도 단계형(roadmap)으로 답하도록 보완
+_ORDER_RE = re.compile(r"순서|차례대로|단계별|로드맵|(?:뭐|무엇|무슨\s*책|어디(?:서|에서)?)\s*부터|어디서\s*시작")
 _LEVEL_WORDS = {"입문": "입문", "초보": "입문", "기초": "입문", "초급": "초급", "중급": "중급", "고급": "고급", "심화": "고급"}
 
 
@@ -52,13 +54,19 @@ def fallback_analysis(question: str) -> QueryAnalysis:
     return QueryAnalysis(intent="specific_search", confidence=0.7)
 
 
+def _complete(analysis: QueryAnalysis, question: str) -> QueryAnalysis:
+    """LLM이 놓친 값을 규칙으로 보완 (정상 경로·대체 경로 공통)."""
+    analysis.wants_order = analysis.wants_order or bool(_ORDER_RE.search(question))
+    return analysis
+
+
 async def analyze_question(question: str, history: list[dict]) -> QueryAnalysis:
     prompt = render_prompt(_PROMPT, {"history": _format_history(history), "question": question})
     try:
         data = await invoke_json("analyzer", [HumanMessage(content=prompt)])
-        return QueryAnalysis.model_validate(data)
+        return _complete(QueryAnalysis.model_validate(data), question)
     except RateLimitError:
         raise
     except Exception as exc:  # 파싱·검증·네트워크 오류 → 규칙 기반 대체
         logger.warning("질문 분석 실패, 규칙 기반으로 대체: %s", exc)
-        return fallback_analysis(question)
+        return _complete(fallback_analysis(question), question)

@@ -113,10 +113,50 @@ async def _keyword_table(question: str, a: QueryAnalysis) -> SearchResult:
     return res
 
 
+RELAXED_THRESHOLD = 0.28      # 보완 검색 기준 (THRESHOLD_MAP의 goal_oriented와 같은 수준)
+DOMAIN_THRESHOLD = 0.2        # 분야(카테고리) 안에서 가장 가까운 책을 고를 때 최소 유사도
+RELAXED_NOTICE = ("질문과 정확히 일치하는 도서가 적어 관련 분야 도서에서 골랐습니다. "
+                  "후보 중 질문에 도움이 되는 책만 고르고, '딱 맞는 책'이라고 과장하지 마세요.")
+
+
+async def _relaxed(question: str, a: QueryAnalysis, difficulty: str | None, exclude: set[int], limit: int) -> list[dict]:
+    """기본 검색이 비었을 때의 보완 검색.
+
+    "프론트엔드", "백엔드", "인프라" 같은 상위 개념어는 제목에도 없고, 질문 문장 전체로 임베딩하면
+    React·Vue 책도 기준(0.34)에 조금 못 미침 → ① 키워드만으로 낮춘 기준 ② 제목 검색(한·영 동의어)
+    ③ 분석기가 고른 분야(카테고리) 안에서 가장 가까운 책 순서로 넓혀 찾음.
+    """
+    n = limit + len(exclude)
+    groups: list[list[dict]] = []
+    terms = a.keywords[:3] or ([a.goal] if a.goal else [])
+    for t in terms:
+        groups.append(await _vector(t, RELAXED_THRESHOLD, n, difficulty=difficulty))
+    if not _merge(*groups, exclude=exclude):
+        ids: list[int] = []
+        for term in expand_terms(a.keywords[:3])[:6]:
+            ids += [i for i in await keyword_search(term) if i not in ids]
+        if ids:
+            ctx = await fetch_book_context(ids[: n * 3], desc_len=0)
+            kept, _ = latest_editions([ctx[i] for i in ids if i in ctx
+                                       if not difficulty or ctx[i].get("difficulty") == difficulty])
+            groups.append([{"book_list_id": b["book_list_id"], "score": RELAXED_THRESHOLD} for b in kept[:n]])
+    if not _merge(*groups, exclude=exclude) and a.domains:
+        emb = await get_embeddings(_query_text(question, a), input_type="query")
+        for d in a.domains[:2]:
+            groups.append(await _vector("", DOMAIN_THRESHOLD, n, difficulty=difficulty, category=d, embedding=emb))
+    return [b for g in groups for b in g]
+
+
 async def _specific(question: str, a: QueryAnalysis, exclude: set[int], limit: int) -> SearchResult:
     th = THRESHOLD_MAP["specific_search"]
     books = await _vector(_query_text(question, a), th, limit + len(exclude))
-    return SearchResult(format="book_cards", candidates=await _with_context(_merge(books, exclude=exclude), limit))
+    notices: list[str] = []
+    if not _merge(books, exclude=exclude):
+        books = await _relaxed(question, a, None, exclude, limit)
+        if books:
+            notices.append(RELAXED_NOTICE)
+    return SearchResult(format="book_cards", candidates=await _with_context(_merge(books, exclude=exclude), limit),
+                        notices=notices)
 
 
 async def _level(question: str, a: QueryAnalysis, exclude: set[int], limit: int) -> SearchResult:
@@ -133,7 +173,12 @@ async def _level(question: str, a: QueryAnalysis, exclude: set[int], limit: int)
     notices: list[str] = []
     if not levels:
         books = await _vector("", th, limit, embedding=emb)
-        return SearchResult(format="level_ladder", candidates=await _with_context(_merge(books, exclude=exclude), limit))
+        notices = []
+        if not _merge(books, exclude=exclude):
+            books = await _relaxed(question, a, None, exclude, limit)
+            notices = [RELAXED_NOTICE] if books else []
+        return SearchResult(format="level_ladder", candidates=await _with_context(_merge(books, exclude=exclude), limit),
+                            notices=notices)
 
     per = max(3, limit // len(levels))
     groups, missing = [], []
@@ -147,14 +192,90 @@ async def _level(question: str, a: QueryAnalysis, exclude: set[int], limit: int)
     scored = _merge(*groups, exclude=exclude)
     if not scored:  # 요청 수준 전부 없음 → 난이도 무관 검색
         scored = _merge(await _vector("", th, limit, embedding=emb), exclude=exclude)
+    if not scored:  # 그래도 없음 → 보완 검색 (상위 개념어 등)
+        scored = _merge(await _relaxed(question, a, None, exclude, limit), exclude=exclude)
+        if scored:
+            notices.append(RELAXED_NOTICE)
     return SearchResult(format="level_ladder", candidates=await _with_context(scored, limit), notices=notices)
 
 
+# 단계 검색어에서 주제가 아닌 말 (수준·형식) — 남은 말이 그 단계의 주제어
+_STAGE_GENERIC = re.compile(
+    r"^(?:입문|기초|기본|초급|중급|고급|심화|개요|실습|실전|문법|활용|준비|이해|핵심|정리|공부|학습|"
+    r"및|과|와|책|도서|프로젝트|포트폴리오|튜닝|최적화|전략|방법)$"
+)
+
+
+def _core_terms(query: str) -> list[str]:
+    """'SQL 중급 튜닝' → ['SQL'], '백엔드 프로젝트 및 포트폴리오' → ['백엔드']."""
+    return [w for w in re.split(r"[\s·/,()]+", query) if w and not _STAGE_GENERIC.match(w)]
+
+
+def _mentions(book: dict, word: str) -> bool:
+    """제목·부제·카테고리·소개에 word가 있는가. 짧은 영문(CS, Go, R)은 단어 단위로 (CSS ≠ CS)."""
+    hay = " ".join([book.get("title", ""), book.get("subtitle", ""), " ".join(book.get("categories", [])),
+                    book.get("description", "")])
+    if word.isascii() and len(word) <= 3:
+        return re.search(rf"(?<![A-Za-z]){re.escape(word)}(?![A-Za-z])", hay, re.IGNORECASE) is not None
+    return word.lower() in hay.lower()
+
+
+async def _stage_books(query: str, th: float, n: int, used: set[int]) -> list[dict]:
+    """로드맵 한 단계의 도서.
+
+    짧은 검색어는 벡터 점수만으로는 엉뚱한 책이 섞임 ('SQL 중급 튜닝' → 유니티 책, 'Python 기초' → 네트워크 기초)
+    → 단계 주제어(동의어 포함)가 제목·부제·카테고리·소개에 있는 책만 남기고, 벡터가 놓친 제목 일치 도서를 보충.
+    주제어가 없거나 아무 책도 맞지 않으면 그 단계는 비움 (작성기가 단계를 만들지 않음).
+    """
+    pool = [b for b in await _vector(query, th, n * 3 + len(used)) if b["book_list_id"] not in used]
+    terms = _core_terms(query)
+    if not terms:
+        return pool[:n]
+    main = expand_terms(terms[:1])
+    have = {b["book_list_id"] for b in pool}
+    extra: list[int] = []
+    for t in main[:4]:
+        extra += [i for i in await keyword_search(t) if i not in used and i not in have and i not in extra]
+    ctx = await fetch_book_context([b["book_list_id"] for b in pool] + extra[: n * 3], desc_len=400)
+    kept, _ = latest_editions([ctx[i] for i in extra if i in ctx])
+    rows = [(b["book_list_id"], b["score"]) for b in pool] + [(b["book_list_id"], th) for b in kept]
+    for words in (main, expand_terms(terms)):   # 대표 주제어 → 없으면 나머지 주제어
+        picked = [(i, sc) for i, sc in rows if i in ctx and any(_mentions(ctx[i], w) for w in words)]
+        if picked:
+            return [{"book_list_id": i, "score": sc} for i, sc in picked[:n]]
+    return []
+
+
 async def _goal(question: str, a: QueryAnalysis, exclude: set[int], limit: int) -> SearchResult:
+    """로드맵 후보. 분석기가 만든 단계별 검색어(stage_queries)가 있으면 단계마다 따로 검색.
+
+    질문 문장 하나로 한꺼번에 찾으면 앞 단계(입문·개요) 책이 후보를 독차지해
+    뒤 단계 책이 후보에 없을 수 있음 → 단계마다 per권씩 나눠 담음.
+    """
     th = THRESHOLD_MAP["goal_oriented"]
-    queries = [_query_text(question, a)] + [k for k in a.keywords[:3]]
-    groups = [await _vector(q, th, limit) for q in queries]
-    return SearchResult(format="roadmap", candidates=await _with_context(_merge(*groups, exclude=exclude), limit))
+    if len(a.stage_queries) < 2:   # 단계 검색어가 없으면 기존 방식
+        queries = [_query_text(question, a)] + [k for k in a.keywords[:3]]
+        groups = [await _vector(q, th, limit) for q in queries]
+        return SearchResult(format="roadmap", candidates=await _with_context(_merge(*groups, exclude=exclude), limit))
+
+    per = max(3, limit // len(a.stage_queries))
+    used, groups = set(exclude), []
+    for q in a.stage_queries:
+        found = await _stage_books(q, th, per, used)
+        used |= {b["book_list_id"] for b in found}
+        groups.append(found)
+    cands = await _with_context(_merge(*groups), per * len(groups))
+    if a.level_range:
+        lo, hi = (LEVELS.index(x) for x in a.level_range)
+        cands = [c for c in cands if c["difficulty"] in LEVELS[lo:hi + 1]] or cands
+    kept = {c["book_list_id"] for c in cands}
+    hint = " / ".join(
+        f"{n}단계 '{q}': id {[b['book_list_id'] for b in g if b['book_list_id'] in kept] or '없음'}"
+        for n, (q, g) in enumerate(zip(a.stage_queries, groups), 1)
+    )
+    return SearchResult(format="roadmap", candidates=cands,
+                        notices=[f"단계별로 찾은 후보입니다. 이 순서를 기본으로 하되 맞지 않으면 바꾸세요. {hint}",
+                             "후보가 2권 이상인 단계는 주제에 맞는 책을 2~3권 담으세요. '없음'인 단계는 만들지 마세요."])
 
 
 CERT_CATEGORY = "자격증"

@@ -229,27 +229,6 @@
     return box;
   }
 
-  function stepper(title, steps) {
-    const box = panel("cb-stepper");
-    if (title) box.appendChild(el("p", "cb-panel-title", title));
-    const ol = el("ol", "cb-steps");
-    steps.forEach((st, i) => {
-      const li = el("li", "cb-step");
-      li.appendChild(el("span", "cb-step-dot", String(i + 1)));
-      const body = el("div", "cb-step-body");
-      const head = el("div", "cb-step-head");
-      if (st.badge) head.appendChild(st.badge);
-      if (st.title) head.appendChild(el("span", "cb-step-title", st.title));
-      body.appendChild(head);
-      if (st.sub) body.appendChild(el("p", "cb-step-sub", st.sub));
-      body.appendChild(carousel((st.items || []).map((ref) => slideCard(ref))));
-      li.appendChild(body);
-      ol.appendChild(li);
-    });
-    box.appendChild(ol);
-    return box;
-  }
-
   // 수준별 추천: 순서 번호 없이 난이도별 묶음(배지 · 한 줄 설명 · 카드 캐러셀). 단계 번호는 로드맵에만
   function renderLadder(b) {
     const box = el("div", "cb-cards-block cb-levels");
@@ -267,8 +246,34 @@
     return box;
   }
 
+  // 로드맵: 번호 붙은 세로 단계 + 단계마다 도서 추천과 같은 카드 캐러셀
   function renderRoadmap(b) {
-    return stepper(b.target, (b.stages || []).map((s) => ({ title: s.title, sub: s.goal, items: s.items })));
+    const stages = (b.stages || []).filter((s) => (s.items || []).length);
+    const total = stages.reduce((n, s) => n + s.items.length, 0);
+    const box = panel("cb-roadmap");
+    const head = el("div", "cb-roadmap-head");
+    head.appendChild(el("p", "cb-roadmap-target", b.target || "추천 학습 순서"));
+    head.appendChild(el("span", "cb-roadmap-count", stages.length + "단계 · 책 " + total + "권"));
+    box.appendChild(head);
+
+    const ol = el("ol", "cb-steps");
+    stages.forEach((s, i) => {
+      const li = el("li", "cb-step");
+      li.appendChild(el("span", "cb-step-dot", String(i + 1)));
+      const body = el("div", "cb-step-body");
+      const top = el("div", "cb-step-head");
+      top.appendChild(el("span", "cb-step-title", s.title));
+      body.appendChild(top);
+      if (s.goal) body.appendChild(el("p", "cb-step-sub", s.goal));
+      // 단계 도서는 도서 추천(book_cards)과 같은 카드 캐러셀
+      const list = el("div", "cb-cards-block cb-roadmap-books");
+      list.appendChild(carousel(s.items.map((ref) => slideCard(ref))));
+      body.appendChild(list);
+      li.appendChild(body);
+      ol.appendChild(li);
+    });
+    box.appendChild(ol);
+    return box;
   }
 
   function renderCertKit(b) {

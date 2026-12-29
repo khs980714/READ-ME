@@ -66,7 +66,8 @@ docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_block
 - **임베딩은 BookList 단위**: `book_embeddings`는 `book_list_id` FK. 동일 책 중복 임베딩 방지.
 - **질문 분류 유형**: `keyword_search` / `specific_search` / `goal_oriented` / `career_certification` / `level_based` / `book_detail` / `toc_lookup` / `compare` / `out_of_scope` (분석기 `chains/query_analyzer.py`)
 - **응답 = 블록 JSON**: LLM은 `book_list_id`만 고르고 도서 표시 값은 Django(`books.services.book_cards_payload`)가 채움. 양식 추가 시 `schemas/blocks.py` · `formats/registry.py` · `prompts/composer/formats/*.md` · `static/js/chatbot_blocks.js` 네 곳을 함께 수정 (설계: `docs/chatbot-design.md`)
-- **도서 카드**: `book_cards`·`book_table`(키워드 검색)·`level_ladder`(난이도별 묶음)·`roadmap`·`toc_match`(일치한 목차 줄을 카드 안에)·`cert_kit`(탭·세트)는 같은 가로 캐러셀 카드(`slideCard`)로 표시 (마우스 드래그·터치 스와이프·좌우 반투명 화살표). 번호 붙은 세로 단계(stepper)는 순서가 의미 있는 `roadmap`에만 씀. 카드 배지(highlight) 없음. 모바일도 동일.
+- **도서 카드**: `book_cards`·`book_table`(키워드 검색)·`level_ladder`(난이도별 묶음)·`roadmap`·`toc_match`(일치한 목차 줄을 카드 안에)·`cert_kit`(탭·세트)는 같은 가로 캐러셀 카드(`slideCard`)로 표시 (마우스 드래그·터치 스와이프·좌우 반투명 화살표). 번호 붙은 세로 단계(제목·목표)는 순서가 의미 있는 `roadmap`에만 쓰고, 단계마다 도서 추천과 같은 카드 캐러셀을 넣음. 카드 배지(highlight) 없음. 모바일도 동일.
+- **로드맵 조건·검색**: `goal_oriented`이거나, `specific_search`·`level_based`인데 "뭐부터·순서대로·로드맵"을 물으면(`wants_order`, 분석기 + `query_analyzer._ORDER_RE` 보완) `roadmap`. 분석기가 만든 `stage_queries`(단계별 검색어)마다 따로 검색하고, 단계 주제어가 책 정보에 없는 책은 뺌 (`search._goal`·`_stage_books`)
 - **데이터 수집 파이프라인**: 외부 도서 사이트 스크래핑 → LLM 난이도 분류 → 임베딩 생성. Naver API 미사용.
 - **도메인 상수 기준**: 난이도·카테고리·intent는 FastAPI `constants.py`, Django `BookList.Difficulty` · DB `categories` 테이블 · `ChatMessage.QuestionType`. 바꿀 때 양쪽을 함께 수정 (FastAPI 시작 시 카테고리 불일치 경고). 프런트 JS는 하드코딩하지 말고 `json_script`(`difficulty-order`)로 받음.
 - **검색 동의어(한·영 표기)**: DB `search_synonyms` 한 곳 (도서 수정 화면·데이터 관리 화면에서 편집, 도서 추가·제목/소개 수정 시 AI가 자동 추출). Django `books/services/synonyms.py`, FastAPI `chains/keywords.py`는 1분 캐시로 읽고 DB 실패 시 내장 `_GROUPS` 사용
