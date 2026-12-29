@@ -96,14 +96,13 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
-  caddy:
-    image: caddy:2-alpine
+  nginx:
+    image: nginx:1.27-alpine
     ports:
       - "127.0.0.1:8080:80"
     volumes:
-      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - media_vol:/srv/media:ro
-      - caddy_data:/data
     depends_on:
       backend:
         condition: service_healthy
@@ -114,4 +113,3 @@ volumes:
   pg_data:
   static_vol:
   media_vol:
-  caddy_data:
