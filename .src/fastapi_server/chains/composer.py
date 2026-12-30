@@ -5,6 +5,7 @@
 """
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -210,7 +211,8 @@ def fallback_cards(intent: str, candidates: list[dict], note: str | None = None)
 
 # ── 실행 ─────────────────────────────────────────────────────
 
-async def compose(question: str, a: QueryAnalysis, res: SearchResult, intent: str, history: list[dict]) -> ComposeResult:
+async def compose(question: str, a: QueryAnalysis, res: SearchResult, intent: str, history: list[dict],
+                  on_text: Callable[[str], None] | None = None) -> ComposeResult:
     fmt = res.format
     spec = FORMATS[fmt]
     system = _COMMON + "\n\n" + _FORMAT_PROMPTS[fmt]
@@ -221,7 +223,7 @@ async def compose(question: str, a: QueryAnalysis, res: SearchResult, intent: st
 
     for attempt in range(2):
         try:
-            raw = await invoke_json("answer", messages)
+            raw = await invoke_json("answer", messages, on_text)
             blocks, stats = sanitize(raw, fmt, allowed)
             result.dropped_ids += stats["ids"]
             result.dropped_blocks += stats["blocks"]

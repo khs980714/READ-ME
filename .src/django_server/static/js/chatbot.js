@@ -51,6 +51,55 @@
     return { ok: res.ok, status: res.status, data: data };
   }
 
+  // ── 스트리밍 (개발자 페이지에서 켰을 때) ───────────────────
+  const STREAMING = "streaming" in layout.dataset;
+  const STAGE_LABELS = { analyze: "질문을 분석하고 있어요", search: "도서를 찾고 있어요", compose: "답변을 쓰고 있어요" };
+
+  /** 메시지 전송 + SSE 수신. 진행 상황은 onEvent로 넘기고, 끝나면 api()와 같은 모양으로 반환 */
+  async function sendStreaming(path, body, onEvent) {
+    const res = await fetch(API_BASE + path, {
+      method: "POST", credentials: "same-origin", body: JSON.stringify(body),
+      headers: { "X-CSRFToken": CSRF, "Content-Type": "application/json", "Accept": "text/event-stream" },
+    });
+    if (!(res.headers.get("Content-Type") || "").includes("text/event-stream")) {
+      let data = null;     // 시작 전 오류(사용량 초과 등)이거나 그 사이 스트리밍이 꺼짐 → 일반 JSON 응답
+      try { data = await res.json(); } catch (e) { /* noop */ }
+      return { ok: res.ok, status: res.status, data: data };
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) return { ok: false, status: 0, data: null };   // done 없이 끊김
+      buffer += decoder.decode(chunk.value, { stream: true });
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop();
+      for (const part of parts) {
+        if (!part.startsWith("data: ")) continue;
+        const event = JSON.parse(part.slice(6));
+        if (event.type === "done") return { ok: true, status: 200, data: event };
+        if (event.type === "error") return { ok: false, status: 502, data: event };
+        onEvent(event);
+      }
+    }
+  }
+
+  function showProgress(bubble, event) {
+    if (event.type === "text") {
+      bubble.textContent = event.content;
+    } else if (event.type === "stage") {
+      let label = bubble.querySelector(".cb-stage");
+      if (!label) {
+        label = document.createElement("span");
+        label.className = "cb-stage";
+        bubble.appendChild(label);
+      }
+      label.textContent = STAGE_LABELS[event.stage] || "";
+    }
+    scrollToBottom();
+  }
+
   function uuidv4() {
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
     const b = crypto.getRandomValues(new Uint8Array(16));
@@ -314,10 +363,12 @@
 
     let res;
     try {
-      res = await api(sessionId + "/messages/", {
-        method: "POST",
-        body: JSON.stringify({ message: text }),
-      });
+      res = STREAMING
+        ? await sendStreaming(sessionId + "/messages/", { message: text }, (event) => showProgress(bubble, event))
+        : await api(sessionId + "/messages/", {
+          method: "POST",
+          body: JSON.stringify({ message: text }),
+        });
     } catch (e) {
       res = { ok: false, status: 0, data: null };
     }

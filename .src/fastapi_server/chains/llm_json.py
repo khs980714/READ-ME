@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from langchain_core.messages import BaseMessage
@@ -46,8 +47,36 @@ def parse_json_object(text: str) -> dict:
     return data
 
 
-async def invoke_json(role: str, messages: list[BaseMessage]) -> dict:
+_TEXT_BLOCK_RE = re.compile(r'"type"\s*:\s*"text"\s*,\s*"content"\s*:\s*"((?:[^"\\]|\\.)*)')
+
+
+def partial_text(raw: str) -> str:
+    """아직 다 오지 않은 블록 JSON에서 첫 text 블록의 내용만 꺼냄 (없거나 이스케이프가 잘렸으면 "")."""
+    m = _TEXT_BLOCK_RE.search(raw)
+    if not m:
+        return ""
+    try:
+        return json.loads(f'"{m.group(1)}"', strict=False)
+    except ValueError:
+        return ""
+
+
+async def _stream(llm, messages: list[BaseMessage], on_text: Callable[[str], None]):
+    """스트리밍으로 받으면서 첫 문단이 길어질 때마다 on_text(지금까지의 전체 문단). 합친 응답을 반환."""
+    full, sent = None, ""
+    async for chunk in llm.astream(messages):
+        full = chunk if full is None else full + chunk
+        text = partial_text(full.content) if isinstance(full.content, str) else ""
+        if len(text) > len(sent):
+            sent = text
+            on_text(text)
+    if full is None:
+        raise ValueError("빈 응답")
+    return full
+
+
+async def invoke_json(role: str, messages: list[BaseMessage], on_text: Callable[[str], None] | None = None) -> dict:
     llm = get_llm(role).bind(response_format={"type": "json_object"})
-    resp = await llm.ainvoke(messages)
+    resp = await (_stream(llm, messages, on_text) if on_text else llm.ainvoke(messages))
     usage.record(resp)
     return parse_json_object(resp.content if isinstance(resp.content, str) else str(resp.content))

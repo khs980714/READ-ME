@@ -11,8 +11,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -166,22 +168,46 @@ def send_message(owner: Owner, session_id: uuid.UUID, text: str, client_ip: str 
     check_rate_limit(owner, client_ip)
     session, created = _get_or_create_session(owner, session_id, text)
     try:
-        data = _call_model_server(owner, session, text)
+        reply = _finish(owner, session, text, _call_model_server(owner, session, text))
     except Exception:
         if created:
             session.delete()
         raise
+    return session, reply
 
-    envelope = data.get("envelope") or {}
-    try:
-        reply = _save_reply(session, text, data, envelope)
-    except Exception:
-        if created:
-            session.delete()
-        raise
+
+def stream_message(owner: Owner, session_id: uuid.UUID, text: str, client_ip: str = "") -> Iterator[dict]:
+    """send_message의 스트리밍판. 사용량·세션 확인은 바로 하고(예외 발생), 응답은 이벤트를 차례로 내는 이터레이터로 반환.
+
+    이벤트: stage · text (FastAPI가 보낸 그대로) → done {session, reply}. 생성에 실패하면 이터레이터가 예외를 냄.
+    """
+    check_rate_limit(owner, client_ip)
+    session, created = _get_or_create_session(owner, session_id, text)
+
+    def events():
+        saved = False
+        try:
+            for event in _stream_model_server(owner, session, text):
+                if event["type"] == "final":
+                    reply = _finish(owner, session, text, event["data"])
+                    saved = True
+                    yield {"type": "done", "session": session, "reply": reply}
+                    return
+                yield event
+            raise ModelServerError("응답이 끝나기 전에 연결이 끊김")
+        finally:
+            if created and not saved:   # 실패했거나 사용자가 중간에 나감
+                session.delete()
+
+    return events()
+
+
+def _finish(owner: Owner, session: ChatSession, text: str, data: dict) -> dict:
+    """질문·응답·추천 저장 + 사용량·통계 기록 → 프런트에 보낼 응답 메시지."""
+    reply = _save_reply(session, text, data, data.get("envelope") or {})
     usage.record(owner.user, data.get("meta"))
     query_stats.record(data.get("meta"), data.get("recommendations"), owner.user)   # 채팅을 지워도 남는 통계
-    return session, message_json(reply)
+    return message_json(reply)
 
 
 def _save_reply(session: ChatSession, text: str, data: dict, envelope: dict) -> ChatMessage:
@@ -220,16 +246,42 @@ def _last_recommended_ids(session: ChatSession) -> list[int]:
     )
 
 
-def _call_model_server(owner: Owner, session: ChatSession, text: str) -> dict:
+def _model_payload(session: ChatSession, text: str) -> dict:
     # 직전 대화는 클라이언트가 아니라 DB에서 읽음 → 조작된 "assistant" 발화를 끼워 넣을 수 없음
-    payload = {
+    return {
         "message": text,
         "history": _history(session),
         "exclude_book_list_ids": _last_recommended_ids(session),
     }
+
+
+def _stream_model_server(owner: Owner, session: ChatSession, text: str) -> Iterator[dict]:
+    """/chat/respond/stream 의 NDJSON 이벤트. 오류 이벤트·연결 실패는 예외로 바꿈."""
+    try:
+        with model_server.stream(
+            "/chat/respond/stream", _model_payload(session, text),
+            timeout=httpx.Timeout(settings.CHAT_MODEL_TIMEOUT, connect=5.0),
+            owner_key=owner.hashed_key,
+        ) as resp:
+            if resp.status_code == 429:
+                raise ModelServerBusy
+            if resp.status_code != 200:
+                logger.error("모델 서버 스트리밍 오류 %s", resp.status_code)
+                raise ModelServerError
+            for line in resp.iter_lines():
+                event = json.loads(line)
+                if event["type"] == "error":
+                    raise ModelServerBusy if event.get("status") == 429 else ModelServerError
+                yield event
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.error("모델 서버 스트리밍 실패: %s", exc)
+        raise ModelServerError from exc
+
+
+def _call_model_server(owner: Owner, session: ChatSession, text: str) -> dict:
     try:
         resp = model_server.post(
-            "/chat/respond", payload,
+            "/chat/respond", _model_payload(session, text),
             timeout=httpx.Timeout(settings.CHAT_MODEL_TIMEOUT, connect=5.0),
             owner_key=owner.hashed_key,
         )

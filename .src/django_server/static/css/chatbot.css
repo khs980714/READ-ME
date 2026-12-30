@@ -641,3 +641,5 @@ summary.cb-tocfull-chapter::before {
   .cb-slide-thumb { width: 92px; height: 132px; }
 }
 
+/* 스트리밍 진행 단계 (chatbot.js showProgress) */
+.cb-stage { margin-left: 8px; color: var(--text-sub); font-size: 0.86rem; }

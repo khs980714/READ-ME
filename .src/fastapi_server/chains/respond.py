@@ -4,6 +4,7 @@
 """
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from chains.composer import PROMPT_VERSIONS, compose
@@ -75,10 +76,15 @@ def _summary(envelope: dict, titles: dict[int, str]) -> str:
 
 
 async def respond(message: str, history: list[dict], exclude_ids: list[int],
-                  trace: Trace | None = None) -> ChatResult:
-    """trace를 주면 거친 노드와 노드별 결과가 담김 (중간에 예외가 나도 그때까지의 기록이 남음).
+                  emit: Callable[[dict], None] | None = None, trace: Trace | None = None) -> ChatResult:
+    """emit이 있으면(스트리밍) 진행 단계 {"type": "stage"}와 답변 첫 문단 {"type": "text"}를 만들어지는 대로 넘김.
+
+    trace를 주면 거친 노드와 노드별 결과가 담김 (중간에 예외가 나도 그때까지의 기록이 남음).
     """
     trace = trace or Trace()
+    stage = (lambda name: emit({"type": "stage", "stage": name})) if emit else (lambda name: None)
+    on_text = (lambda text: emit({"type": "text", "content": text})) if emit else None
+    stage("analyze")
     t0 = time.perf_counter()
     llm_usage = usage.start()
     question = normalize_question(message.strip())
@@ -127,6 +133,7 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int],
         scores = {toc_target: 1.0}
         res = None
     else:
+        stage("search")
         with trace.node("search", "embedding") as node:
             res: SearchResult | None = await gather_candidates(question, analysis, fmt, exclude)
             fmt = res.format
@@ -146,8 +153,9 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int],
             with trace.node("server"):
                 envelope = server_blocks.no_results(intent, analysis.keywords[0] if analysis.keywords else "")
         else:
+            stage("compose")
             with trace.node("compose", "answer") as node:
-                out = await compose(question, analysis, res, intent, history)
+                out = await compose(question, analysis, res, intent, history, on_text)
                 node["output"] = {"retried": out.retried, "fallback": out.fallback, "errors": out.errors}
             envelope = out.envelope
             meta.update({

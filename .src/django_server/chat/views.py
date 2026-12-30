@@ -3,10 +3,11 @@ import logging
 import uuid
 
 from django.conf import settings
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from devtools.conf import streaming_enabled
 
 from . import services as chat_services
 
@@ -20,6 +21,7 @@ def chatbot_page(request):
     """
     return render(request, "chat/chatbot.html", {
         "chat_max_sessions": settings.CHAT_MAX_SESSIONS,
+        "chat_streaming": streaming_enabled(),
     })
 
 
@@ -122,6 +124,27 @@ def _rename(request, owner, session_id):
     return JsonResponse(_session_json(session))
 
 
+_BUSY = {"error": "busy", "message": "AI 서버가 잠시 바빠요. 잠시 후 다시 시도해 주세요."}
+_MODEL_ERROR = {"error": "model_error", "message": "답변을 만들지 못했어요. 잠시 후 다시 시도해 주세요."}
+
+
+def _sse(events):
+    """stream_message 이벤트 → SSE. 이미 200으로 시작한 뒤의 실패는 error 이벤트로 알림."""
+    def line(data: dict) -> str:
+        return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+    try:
+        for event in events:
+            if event["type"] == "done":
+                event = {**event, "session": _session_json(event["session"])}
+            yield line(event)
+    except chat_services.ModelServerBusy:
+        yield line({"type": "error", **_BUSY})
+    except Exception as exc:
+        if not isinstance(exc, chat_services.ModelServerError):
+            logger.exception("챗봇 스트리밍 응답 실패")
+        yield line({"type": "error", **_MODEL_ERROR})
+
+
 @require_POST
 def api_send_message(request, session_id):
     try:
@@ -137,7 +160,15 @@ def api_send_message(request, session_id):
         }, status=400)
 
     owner = _resolve_owner(request, create_anon=True)
+    streaming = "text/event-stream" in request.headers.get("Accept", "") and streaming_enabled()
     try:
+        if streaming:
+            events = chat_services.stream_message(owner, session_id, text, client_ip=_client_ip(request))
+            response = StreamingHttpResponse(_sse(events), content_type="text/event-stream")
+            response["Cache-Control"] = "no-cache"
+            response["X-Accel-Buffering"] = "no"
+            _set_anon_cookie(response, owner)
+            return response
         session, reply = chat_services.send_message(owner, session_id, text, client_ip=_client_ip(request))
     except chat_services.SessionLimitExceeded:
         return JsonResponse({
@@ -154,9 +185,9 @@ def api_send_message(request, session_id):
         response["Retry-After"] = str(exc.retry_after)
         return response
     except chat_services.ModelServerBusy:
-        return JsonResponse({"error": "busy", "message": "AI 서버가 잠시 바빠요. 잠시 후 다시 시도해 주세요."}, status=503)
+        return JsonResponse(_BUSY, status=503)
     except chat_services.ModelServerError:
-        return JsonResponse({"error": "model_error", "message": "답변을 만들지 못했어요. 잠시 후 다시 시도해 주세요."}, status=502)
+        return JsonResponse(_MODEL_ERROR, status=502)
 
     response = JsonResponse({"session": _session_json(session), "reply": reply})
     _set_anon_cookie(response, owner)

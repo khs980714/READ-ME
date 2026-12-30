@@ -18,7 +18,7 @@
 <div class="cb-layout" id="cbLayout"
      data-api-base="{% url 'chat:api_sessions' %}"
      data-csrf="{{ csrf_token }}"
-     data-limit="{{ chat_max_sessions }}">
+     data-limit="{{ chat_max_sessions }}"{% if chat_streaming %} data-streaming{% endif %}>
 
   <!-- ── 사이드바 ──────────────────────────────────────────── -->
   <aside class="cb-sidebar" id="cbSidebar">

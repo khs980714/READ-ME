@@ -1,15 +1,19 @@
 """챗봇 API — Django(chat/services.py)만 호출합니다 (main.py의 내부 토큰 검사 대상).
 
-POST /chat/respond : 질문 → 응답 블록 봉투(일괄 응답, docs/chatbot-design.md §4-4 B안)
+POST /chat/respond        : 질문 → 응답 블록 봉투(일괄 응답, docs/chatbot-design.md §4-4 B안)
+POST /chat/respond/stream : 같은 응답을 진행 단계·첫 문단부터 스트리밍 (개발자 페이지에서 켰을 때)
 """
 
+import asyncio
+import json
 import logging
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from openai import RateLimitError
 from pydantic import BaseModel, Field, field_validator
 
-from chains.respond import respond
+from chains.respond import ChatResult, respond
 from config import settings
 from limiter import limiter
 
@@ -51,14 +55,7 @@ class RespondResponse(BaseModel):
     meta: dict
 
 
-@router.post("/respond", response_model=RespondResponse)
-@limiter.limit(settings.CHAT_RATE_LIMIT)
-async def chat_respond(request: Request, req: RespondRequest):
-    try:
-        result = await respond(req.message, [h.model_dump() for h in req.history], req.exclude_book_list_ids)
-    except RateLimitError:
-        logger.warning("NVIDIA NIM 429 Rate Limit")
-        raise HTTPException(status_code=429, detail=_RATE_LIMIT_MSG)
+def _payload(result: ChatResult) -> RespondResponse:
     env = result.envelope
     return RespondResponse(
         envelope=env,
@@ -68,3 +65,48 @@ async def chat_respond(request: Request, req: RespondRequest):
         recommendations=result.recommendations,
         meta=result.meta,
     )
+
+
+@router.post("/respond", response_model=RespondResponse)
+@limiter.limit(settings.CHAT_RATE_LIMIT)
+async def chat_respond(request: Request, req: RespondRequest):
+    try:
+        result = await respond(req.message, [h.model_dump() for h in req.history], req.exclude_book_list_ids)
+    except RateLimitError:
+        logger.warning("LLM 공급자 429 Rate Limit")
+        raise HTTPException(status_code=429, detail=_RATE_LIMIT_MSG)
+    return _payload(result)
+
+
+@router.post("/respond/stream")
+@limiter.limit(settings.CHAT_RATE_LIMIT)
+async def chat_respond_stream(request: Request, req: RespondRequest):
+    """/respond와 같은 응답을 한 줄에 JSON 하나씩(NDJSON) 흘려보냄.
+
+    stage(진행 단계) · text(첫 문단, 지금까지의 전체) → 마지막에 final(= /respond 응답) 또는 error(status) 한 번.
+    """
+    queue: asyncio.Queue[dict | None] = asyncio.Queue()
+
+    async def run():
+        try:
+            result = await respond(req.message, [h.model_dump() for h in req.history],
+                                   req.exclude_book_list_ids, emit=queue.put_nowait)
+            queue.put_nowait({"type": "final", "data": _payload(result).model_dump()})
+        except RateLimitError:
+            logger.warning("LLM 공급자 429 Rate Limit")
+            queue.put_nowait({"type": "error", "status": 429})
+        except Exception:
+            logger.exception("챗봇 스트리밍 응답 실패")
+            queue.put_nowait({"type": "error", "status": 500})
+        finally:
+            queue.put_nowait(None)
+
+    async def lines():
+        task = asyncio.create_task(run())
+        try:
+            while (event := await queue.get()) is not None:
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+        finally:
+            task.cancel()   # 연결이 끊기면 LLM 호출도 중단
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson")

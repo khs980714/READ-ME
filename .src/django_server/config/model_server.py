@@ -20,3 +20,10 @@ def post(path: str, payload: dict, timeout: float | httpx.Timeout = 30, owner_ke
     return httpx.post(
         f"{settings.MODEL_SERVER_URL}{path}", json=payload, headers=headers(owner_key), timeout=timeout,
     )
+
+
+def stream(path: str, payload: dict, timeout: float | httpx.Timeout = 30, owner_key: str | None = None):
+    """응답을 나눠 받는 POST — with 문으로 사용."""
+    return httpx.stream(
+        "POST", f"{settings.MODEL_SERVER_URL}{path}", json=payload, headers=headers(owner_key), timeout=timeout,
+    )

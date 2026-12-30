@@ -7,6 +7,7 @@ import json
 from datetime import datetime, timedelta
 from unittest import mock
 
+from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -397,3 +398,47 @@ class DevPageTest(AuthTestCase):
             data = self.client.get(reverse("devtools:api_status")).json()
         self.assertEqual([m["ok"] for m in data["models"]], [None] * 4)
         self.assertFalse(data["alert_ready"])
+
+
+class StreamingChatTest(TestCase):
+    """스트리밍을 켰을 때의 /chat/ 메시지 전송."""
+
+    SID = "11111111-1111-4111-8111-111111111111"
+
+    def setUp(self):
+        cache.clear()
+        conf.save(conf.STREAMING_KEY, True)
+
+    def send(self, lines):
+        resp = mock.MagicMock(status_code=200)
+        resp.iter_lines.return_value = [json.dumps(x) for x in lines]
+        with mock.patch("config.model_server.httpx.stream") as stream:
+            stream.return_value.__enter__.return_value = resp
+            r = self.client.post(reverse("chat:api_send_message", args=[self.SID]), json.dumps({"message": "안녕"}),
+                                 content_type="application/json", headers={"accept": "text/event-stream"})
+            body = b"".join(r.streaming_content).decode()
+        return [json.loads(p[6:]) for p in body.split("\n\n") if p]
+
+    def test_events_then_saved(self):
+        envelope = {"schema_version": "rf-1", "intent": "out_of_scope", "format": "notice",
+                    "blocks": [{"type": "notice", "level": "info", "content": "IT 도서만"}]}
+        events = self.send([
+            {"type": "stage", "stage": "analyze"}, {"type": "text", "content": "IT"},
+            {"type": "final", "data": {"envelope": envelope, "summary": "IT 도서만", "question_type": "out_of_scope",
+                                       "recommendations": [], "meta": {}}}])
+        self.assertEqual([e["type"] for e in events], ["stage", "text", "done"])
+        self.assertEqual(events[-1]["session"]["id"], self.SID)
+        self.assertEqual(ChatMessage.objects.count(), 2)
+
+    def test_failure_removes_new_session(self):
+        for lines, error in (([{"type": "error", "status": 429}], "busy"), ([{"type": "stage", "stage": "analyze"}], "model_error")):
+            events = self.send(lines)
+            self.assertEqual((events[-1]["type"], events[-1]["error"]), ("error", error))
+            self.assertFalse(ChatSession.objects.exists())
+
+    def test_falls_back_to_json_when_off(self):
+        conf.save(conf.STREAMING_KEY, False)
+        with mock.patch("chat.services._call_model_server", return_value={"envelope": {"blocks": []}}):
+            r = self.client.post(reverse("chat:api_send_message", args=[self.SID]), json.dumps({"message": "안녕"}),
+                                 content_type="application/json", headers={"accept": "text/event-stream"})
+        self.assertEqual(r["Content-Type"], "application/json")

@@ -1,4 +1,4 @@
-"""모델 공급자·역할별 설정 테스트 (외부 호출 없음).
+"""모델 공급자·역할별 설정·스트리밍 테스트 (외부 호출 없음).
 
     docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_models
 """
@@ -15,11 +15,14 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import httpx  # noqa: E402
 import openai  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from langchain_core.messages import AIMessageChunk  # noqa: E402
 
 import llm  # noqa: E402
 import main  # noqa: E402
 import model_config  # noqa: E402
 import providers  # noqa: E402
+from chains.llm_json import invoke_json, partial_text  # noqa: E402
+from chains.respond import ChatResult  # noqa: E402
 from model_config import ModelRef  # noqa: E402
 
 HEADERS = {"X-Internal-Token": main.settings.INTERNAL_API_TOKEN}
@@ -128,6 +131,49 @@ class EmbeddingTest(unittest.TestCase):
              mock.patch.object(llm, "get_model", return_value=ModelRef("local", "m")):
             with self.assertRaisesRegex(RuntimeError, "차원 불일치"):
                 asyncio.run(llm.get_embeddings("q"))
+
+
+class StreamingTest(unittest.TestCase):
+    def test_partial_text(self):
+        self.assertEqual(partial_text('{"blocks":[{"type":"te'), "")
+        self.assertEqual(partial_text('{"blocks":[{"type":"text","content":"안녕 \\"책\\" 추'), '안녕 "책" 추')
+        self.assertEqual(partial_text('{"blocks":[{"type":"text","content":"a\\'), "a")
+        self.assertEqual(partial_text('{"type":"text","content":"a\\u12'), "")
+
+    def test_invoke_json_reports_growing_text(self):
+        pieces = ['{"blocks":[{"type":"text","content":"안', '녕', '"}]}']
+
+        class FakeLLM:
+            def bind(self, **kw):
+                return self
+
+            async def astream(self, messages):
+                for p in pieces:
+                    yield AIMessageChunk(content=p)
+
+        seen = []
+        with mock.patch("chains.llm_json.get_llm", return_value=FakeLLM()):
+            data = asyncio.run(invoke_json("answer", [], seen.append))
+        self.assertEqual(seen, ["안", "안녕"])
+        self.assertEqual(data["blocks"][0]["content"], "안녕")
+
+    def _stream(self, fake):
+        with mock.patch("routers.chat.respond", new=fake):
+            r = TestClient(main.app).post("/chat/respond/stream", json={"message": "q"}, headers=HEADERS)
+        return [json.loads(line) for line in r.text.splitlines()]
+
+    def test_stream_endpoint(self):
+        async def ok(message, history, exclude, emit=None):
+            emit({"type": "stage", "stage": "analyze"})
+            return ChatResult(envelope={"intent": "specific_search", "format": "book_cards", "blocks": []},
+                              summary="", recommendations=[], meta={})
+        events = self._stream(ok)
+        self.assertEqual([e["type"] for e in events], ["stage", "final"])
+        self.assertEqual(events[-1]["data"]["format"], "book_cards")
+
+        async def broken(*a, **kw):
+            raise RuntimeError("boom")
+        self.assertEqual(self._stream(broken), [{"type": "error", "status": 500}])
 
 
 if __name__ == "__main__":
