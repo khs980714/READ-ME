@@ -121,6 +121,22 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  # 사용 중인 모델 자동 점검 → 이상 시 Discord 알림 (주기는 devtools/health.py). 20초마다 로컬 모델 서버도 선택에 맞춤
+  model_monitor:
+    build:
+      context: .
+      dockerfile: docker/django/Dockerfile
+    entrypoint: ["python", "manage.py", "monitor_models", "--loop"]
+    env_file: .env
+    volumes:
+      - ./.src/django_server:/app
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    restart: unless-stopped
+
 volumes:
   pg_data:
   static_vol:

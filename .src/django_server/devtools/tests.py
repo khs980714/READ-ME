@@ -7,6 +7,7 @@ import json
 from datetime import datetime, timedelta
 from unittest import mock
 
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -51,6 +52,19 @@ class HealthScheduleTest(TestCase):
         stat = ChatQueryStat.objects.create(date=now.date())
         ChatQueryStat.objects.filter(pk=stat.pk).update(created_at=now - timedelta(minutes=10))
         self.assertEqual(health.next_check_at(now), now + timedelta(minutes=20))    # 방금 질문이 성공했으면 미룸
+
+
+    def test_loop_checks_immediately_on_first_run(self):
+        class Stop(BaseException):
+            pass
+        cmd = "devtools.management.commands.monitor_models"
+        with mock.patch.object(health, "run_check", return_value=[]) as run, \
+             mock.patch(f"{cmd}.close_old_connections"), mock.patch.object(client, "sync_local") as sync, \
+             mock.patch(f"{cmd}.time.sleep", side_effect=Stop):
+            with self.assertRaises(Stop):
+                call_command("monitor_models", "--loop")
+        run.assert_called_once()
+        sync.assert_called_once_with()
 
 
 @override_settings(DISCORD_ALERT_WEBHOOK_URL="https://discord.test/hook")
