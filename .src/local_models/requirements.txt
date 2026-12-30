@@ -1,0 +1,6 @@
+# torch는 Dockerfile에서 CPU 전용 인덱스로 먼저 설치 (기본 인덱스는 CUDA 포함 수 GB)
+fastapi>=0.115,<1.0
+uvicorn>=0.30,<1.0
+sentence-transformers>=5.4,<6.0
+transformers>=5.2,<6.0
+psutil>=6.0

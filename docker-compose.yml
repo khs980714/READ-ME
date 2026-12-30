@@ -51,6 +51,25 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # 로컬 임베딩 서버 (CPU). 개발자 페이지에서 Local을 고른 동안만 모델을 올림 (약 5GB).
+  # 모델 파일은 처음 한 번 내려받아 hf_cache 볼륨에 저장 (약 2.3GB)
+  local_models:
+    build:
+      context: .
+      dockerfile: docker/local_models/Dockerfile
+    ports:
+      - "127.0.0.1:8002:8002"
+    volumes:
+      - ./.src/local_models:/app
+      - hf_cache:/root/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    restart: unless-stopped
+
   backend:
     build:
       context: .
@@ -106,3 +125,4 @@ volumes:
   pg_data:
   static_vol:
   media_vol:
+  hf_cache:
