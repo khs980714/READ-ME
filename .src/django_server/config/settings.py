@@ -66,6 +66,7 @@ INSTALLED_APPS = [
     "chat.apps.ChatConfig",
     "data_pipeline.apps.DataPipelineConfig",
     "accounts.apps.AccountsConfig",
+    "devtools.apps.DevtoolsConfig",
 ]
 
 MIDDLEWARE = [
@@ -245,5 +246,9 @@ MODEL_SERVER_URL = os.getenv("MODEL_SERVER_URL", "http://localhost:8001")
 BOOK_SCRAP_DOMAIN = os.getenv("BOOK_SCRAP_DOMAIN", "")
 # Django → FastAPI 내부 호출 인증 토큰 (FastAPI와 같은 값). config/model_server.py 참고
 INTERNAL_API_TOKEN = os.getenv("INTERNAL_API_TOKEN", "")
+# 로컬 임베딩 서버 (개발자 페이지 > 서버 상태에서 확인)
+LOCAL_MODEL_URL = os.getenv("LOCAL_MODEL_URL", "http://local_models:8002").rstrip("/")
+# 모델 이상·복구 알림을 보낼 Discord 웹훅 주소. 비우면 알림을 보내지 않고 로그만 남김
+DISCORD_ALERT_WEBHOOK_URL = os.getenv("DISCORD_ALERT_WEBHOOK_URL", "")
 CHAT_MODEL_TIMEOUT = float(os.getenv("CHAT_MODEL_TIMEOUT", "60"))      # 챗봇 응답 대기 상한(초)
 

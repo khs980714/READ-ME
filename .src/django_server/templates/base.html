@@ -36,6 +36,7 @@
         {% endif %}
         {% if is_admin %}
         <li><a href="{% url 'accounts:manage' %}" class="{% if request.resolver_match.app_name == 'accounts' and request.resolver_match.url_name in 'manage,courses' %}active{% endif %}">계정 관리</a></li>
+        <li><a href="{% url 'devtools:index' %}" class="{% if request.resolver_match.app_name == 'devtools' %}active{% endif %}">개발자</a></li>
         {% endif %}
       </ul>
       <div class="nav-right">

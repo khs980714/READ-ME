@@ -1,0 +1,628 @@
+/* 개발자 페이지 — 관리 · 서버 상태 · 모델 벤치마크 · 벤치마크 기록 (templates/devtools/index.html, API: devtools/views.py) */
+(function () {
+  "use strict";
+
+  const root = document.getElementById("devtools");
+  const config = JSON.parse(document.getElementById("devtools-config").textContent);
+  const $ = (id) => document.getElementById(id);
+  const roleOf = (id) => config.roles.find((r) => r.id === id);
+  const areaOf = (id) => config.areas.find((a) => a.id === id);     // 벤치마크 분야 = 역할 + 전체 흐름
+
+  let catalog = null;          // 공급자별 모델 목록 (탭을 처음 열 때 한 번)
+  let benchRole = "flow";
+  let editing = null;          // 수정 중인 문항
+  let pollTimer = null;
+  let asked = null;            // 방금 실행한 질문 하나의 기록 id
+
+  // ── 공통 ──────────────────────────────────────────────────
+  async function api(path, method, body) {
+    const opts = { method: method || "GET", headers: {}, credentials: "same-origin" };
+    if (opts.method !== "GET") opts.headers["X-CSRFToken"] = root.dataset.csrf;
+    if (body) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+    let res, data = null;
+    try { res = await fetch(root.dataset.api + path, opts); } catch (e) { throw new Error("서버에 연결하지 못했습니다."); }
+    try { data = await res.json(); } catch (e) { /* 본문 없음 */ }
+    if (!res.ok || !data) throw new Error((data && data.error) || "요청에 실패했습니다 (HTTP " + res.status + ").");
+    return data;
+  }
+
+  /** el("p", {class: "x", onclick: f}, 자식...) — 문자열 자식은 항상 텍스트로 넣음 */
+  function el(tag, attrs, ...children) {
+    const node = document.createElement(tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => {
+      if (v === false || v == null) return;
+      if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+      else if (k in node && typeof v !== "string") node[k] = v;
+      else node.setAttribute(k, v);
+    });
+    node.append(...children.flat().filter((c) => c != null && c !== ""));
+    return node;
+  }
+
+  function notice(text, isError) {
+    const n = $("dvNotice");
+    n.hidden = !text;
+    n.textContent = text || "";
+    n.classList.toggle("is-error", Boolean(isError));
+    if (text) n.scrollIntoView({ block: "nearest" });
+  }
+
+  /** 버튼을 잠그고 작업 실행. 실패하면 위쪽 안내에 표시 */
+  async function busy(button, label, fn) {
+    const text = button.textContent;
+    button.disabled = true;
+    button.textContent = label;
+    notice("");
+    try { await fn(); } catch (e) { notice(e.message, true); }
+    button.disabled = false;
+    button.textContent = text;
+  }
+
+  function when(iso) {
+    return new Date(iso).toLocaleString("ko-KR", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Seoul" });
+  }
+
+  const providerName = (id) => ({ local: "Local", nvidia: "NVIDIA NIM", groq: "Groq" }[id] || id);
+
+  async function loadCatalog(force) {
+    if (!catalog || force) catalog = await api("catalog/");
+    return catalog;
+  }
+
+  /** 공급자가 제공하는 해당 종류의 모델 [{id, space?}] */
+  function modelsOf(provider, kind) {
+    return kind === "embedding" ? provider.embedding : provider.llm.map((id) => ({ id: id }));
+  }
+
+  // ── 관리 ──────────────────────────────────────────────────
+  async function showManage() {
+    try { await loadCatalog(true); } catch (e) {
+      $("modelRows").replaceChildren(el("p", { class: "dv-empty" }, e.message));
+      return;
+    }
+    $("modelRows").replaceChildren(...config.roles.map(modelRow));
+    $("providerNotes").replaceChildren(...catalog.providers.filter((p) => p.error).map((p) => el("li", {}, p.label + " — " + p.error)));
+    $("streamingToggle").checked = catalog.streaming;
+    $("streamingToggle").disabled = false;
+  }
+
+  function modelRow(role) {
+    const current = catalog.current[role.id];
+    const providers = catalog.providers.filter((p) => p.kinds.includes(role.kind));
+    const providerSelect = el("select", { "aria-label": role.label + " 공급자" },
+      providers.map((p) => el("option", { value: p.id, disabled: !p.ready && p.id !== current.provider }, p.label + (p.ready ? "" : " (사용 불가)"))));
+    const modelSelect = el("select", { "aria-label": role.label + " 모델" });
+    const save = el("button", { type: "button", class: "dv-btn" }, "저장");
+
+    function fillModels() {
+      const provider = providers.find((p) => p.id === providerSelect.value);
+      const models = modelsOf(provider, role.kind);
+      const options = models.map((m) => {
+        const blocked = role.kind === "embedding" && m.space !== current.space;
+        return el("option", { value: m.id, disabled: blocked }, m.id + (blocked ? " (벡터 호환 안 됨)" : ""));
+      });
+      if (provider.id === current.provider && !models.some((m) => m.id === current.model)) {
+        options.unshift(el("option", { value: current.model }, current.model + " (목록에 없음)"));
+      }
+      modelSelect.replaceChildren(...options);
+      const usable = options.find((o) => !o.disabled);
+      modelSelect.value = provider.id === current.provider ? current.model : (usable ? usable.value : "");
+      sync();
+    }
+    function sync() {
+      const same = providerSelect.value === current.provider && modelSelect.value === current.model;
+      save.disabled = same || !modelSelect.value;
+    }
+    providerSelect.value = current.provider;
+    providerSelect.addEventListener("change", fillModels);
+    modelSelect.addEventListener("change", sync);
+    save.addEventListener("click", async () => {
+      await busy(save, providerSelect.value === "local" ? "모델 켜는 중…" : "확인 중…", async () => {
+        const r = await api("settings/", "POST", { role: role.id, provider: providerSelect.value, model: modelSelect.value });
+        current.provider = r.provider;
+        current.model = r.model;
+        notice(role.label + " 모델을 " + r.model + "(으)로 바꿨습니다. 응답 시간 " + r.latency_ms + "ms");
+      });
+      sync();
+    });
+    fillModels();
+    return el("div", { class: "dv-model-row" }, el("span", { class: "dv-model-role" }, role.label), providerSelect, modelSelect, save);
+  }
+
+  $("streamingToggle").addEventListener("change", async (e) => {
+    const box = e.target;
+    box.disabled = true;
+    try {
+      await api("settings/", "POST", { streaming: box.checked });
+      notice(box.checked ? "스트리밍 응답을 켰습니다." : "스트리밍 응답을 껐습니다.");
+    } catch (err) {
+      box.checked = !box.checked;
+      notice(err.message, true);
+    }
+    box.disabled = false;
+  });
+
+  // ── 서버 상태 ─────────────────────────────────────────────
+  function statusItem(name, item, sub) {
+    const badge = item.ok == null ? el("span", { class: "dv-badge" }, "점검 전")
+      : el("span", { class: "dv-badge " + (item.ok ? "is-ok" : "is-bad") }, item.ok ? "정상" : "이상");
+    const main = el("span", { class: "dv-status-main" }, badge, el("span", { class: "dv-status-name" }, name), el("span", { class: "dv-status-sub" }, sub));
+    if (item.ok !== false) return el("div", { class: "dv-status" }, main);
+
+    // 문제가 있으면 눌러서 에러 코드 확인
+    const box = el("div", { class: "dv-error", hidden: true }, el("code", {}, item.error_code || "ERROR"), " ", item.error_message || "");
+    const button = el("button", { type: "button", class: "dv-status", "aria-expanded": "false" }, main);
+    button.append(box);
+    button.addEventListener("click", () => {
+      box.hidden = !box.hidden;
+      button.setAttribute("aria-expanded", String(!box.hidden));
+    });
+    return button;
+  }
+
+  function renderModels(data) {
+    $("modelList").replaceChildren(...data.models.map((m) => statusItem(m.label, m,
+      m.ok == null ? "" : [providerName(m.provider), m.model, m.ok ? m.latency_ms + "ms" : m.error_code, when(m.checked_at) + " 점검"].filter(Boolean).join(" · "))));
+  }
+
+  async function showStatus() {
+    const data = await api("status/");
+    $("serviceList").replaceChildren(...data.services.map((s) => statusItem(s.name, s,
+      s.ok ? [s.detail, s.latency_ms + "ms"].filter(Boolean).join(" · ") : s.error_code)));
+    renderModels(data);
+  }
+  $("statusRefresh").addEventListener("click", (e) => busy(e.target, "확인 중…", showStatus));
+  $("statusCheck").addEventListener("click", (e) => busy(e.target, "점검 중…", async () => renderModels(await api("status/check/", "POST"))));
+
+  // ── 벤치마크 ──────────────────────────────────────────────
+  // 비교표 제목에 마우스를 올리면 보이는 설명
+  const METRIC_HELP = {
+    p5: "상위 5권 중 정답 비율",
+    hit1: "1위 도서가 정답인 질문 비율",
+    r10: "정답 도서가 상위 10권 안에 든 비율",
+    mrr: "첫 정답 순위 점수 (1위 = 1, 2위 = 0.5)",
+    query_ms: "질문 1건 임베딩 시간 (중앙값)",
+    query_p90_ms: "질문 10건 중 9건이 이 시간 안에 끝남",
+    book_ms: "도서 1권 임베딩 시간",
+    dim: "벡터 하나의 숫자 개수",
+    ms: "문항 1건 처리 시간 (중앙값)",
+    p90_ms: "문항 10건 중 9건이 이 시간 안에 끝남",
+    errors: "모델이 응답하지 못한 문항 수",
+    analyze_ok: "질문 유형을 맞힌 비율",
+    route_ok: "맞는 응답 양식으로 보낸 비율",
+    search_ok: "양식을 유지하고 정답 도서를 찾은 비율",
+    answer_ok: "마지막 노드의 답변이 기대와 맞은 비율",
+    analyze_ms: "질문 분석 노드 시간 (중앙값)",
+    search_ms: "도서 검색 노드 시간 (중앙값)",
+    compose_ms: "답변 작성 노드 시간 (중앙값)",
+    cases: "테스트에 쓴 문항 수",
+  };
+  const ACCURACY_HELP = {
+    flow: "거친 노드가 모두 맞은 질문 비율",
+    analyzer: "질문 유형을 맞힌 문항 비율",
+    classifier: "난이도를 맞힌 문항 비율",
+    answer: "정한 말이 답변에 모두 들어 있는 문항 비율",
+  };
+  const LOWER_IS_BETTER = new Set(["query_ms", "query_p90_ms", "book_ms", "ms", "p90_ms", "errors", "analyze_ms", "search_ms", "compose_ms"]);
+
+  function format(value, type) {
+    if (value == null) return "–";
+    if (type === "pct") return (value * 100).toFixed(1).replace(/\.0$/, "") + "%";
+    if (type === "ms") return value >= 1000 ? (value / 1000).toFixed(1) + "초" : value + "ms";
+    if (type === "num") return value.toFixed(3);
+    return String(value);
+  }
+
+  // 툴팁은 표의 스크롤 영역에 잘리지 않게 화면 기준(fixed)으로 띄움. 마우스가 있는 데스크톱에서만
+  const desktop = window.matchMedia("(hover: hover) and (min-width: 721px)");
+  function showTip(e) {
+    if (!desktop.matches) return;
+    const tip = $("dvTip"), box = e.currentTarget.getBoundingClientRect();
+    tip.textContent = e.currentTarget.dataset.tip;
+    tip.hidden = false;
+    const left = box.left + box.width / 2 - tip.offsetWidth / 2;
+    tip.style.left = Math.max(8, Math.min(left, document.documentElement.clientWidth - tip.offsetWidth - 8)) + "px";
+    tip.style.top = (box.top - tip.offsetHeight - 6) + "px";
+  }
+  function hideTip() { $("dvTip").hidden = true; }
+  window.addEventListener("scroll", hideTip, { capture: true, passive: true });
+
+  function tipHead(label, help) {
+    return el("th", { class: "num" }, el("span", { class: "dv-tip-target", "data-tip": help, onmouseenter: showTip, onmouseleave: hideTip }, label));
+  }
+
+  function renderResults(results) {
+    hideTip();      // 표를 다시 그리면 mouseleave가 오지 않음
+    if (!results.length) {
+      $("benchTable").replaceChildren(el("p", { class: "dv-empty" }, "아직 결과가 없습니다."));
+      return;
+    }
+    const metrics = areaOf(benchRole).metrics;
+    const best = {};
+    metrics.filter((m) => m.key !== "dim").forEach((m) => {
+      const values = results.map((r) => r.metrics[m.key]).filter((v) => v != null);
+      if (values.length > 1) best[m.key] = (LOWER_IS_BETTER.has(m.key) ? Math.min : Math.max)(...values);
+    });
+    $("benchTable").replaceChildren(el("table", { class: "dv-table" },
+      el("thead", {}, el("tr", {}, el("th", {}, "모델"), metrics.map((m) => tipHead(m.label, METRIC_HELP[m.key] || ACCURACY_HELP[benchRole])), tipHead("문항", METRIC_HELP.cases), el("th", {}, "일자"), el("th", {}))),
+      el("tbody", {}, results.map((r) => el("tr", {},
+        el("td", {}, modelNames(r)),
+        metrics.map((m) => el("td", { class: "num" + (m.key in best && r.metrics[m.key] === best[m.key] ? " is-best" : "") }, format(r.metrics[m.key], m.format))),
+        el("td", { class: "num" }, String(r.metrics.cases || "–")),
+        el("td", { class: "date" }, when(r.finished_at)),
+        el("td", {}, el("button", { type: "button", class: "dv-link", onclick: () => showDetails(r) }, "질문별 응답")))))));
+  }
+
+  function renderJobs(jobs) {
+    $("benchJobs").replaceChildren(...jobs.map((j) => {
+      const failed = j.status === "failed";
+      const head = el("div", {}, el("strong", {}, j.question || j.model), " — " + j.status_label + (j.total && !failed ? " " + j.progress + "/" + j.total : "") + (failed ? " (" + when(j.finished_at) + ") " : ""),
+        failed ? el("button", { type: "button", class: "dv-link", onclick: async () => {
+          try { await api("benchmark/runs/" + j.id + "/", "DELETE"); await refreshBench(); } catch (e) { notice(e.message, true); }
+        } }, "기록 지우기") : null);
+      const bar = failed ? el("div", { class: "dv-error" }, j.error) : el("progress", { max: String(j.total || 1), value: String(j.progress), "aria-label": j.model + " 진행률" });
+      return el("div", { class: "dv-job" }, head, bar);
+    }));
+  }
+
+  async function refreshBench() {
+    clearTimeout(pollTimer);
+    const role = benchRole;
+    const data = await api("benchmark/?role=" + role);
+    if (role !== benchRole) return;
+    renderResults(data.results);
+    renderJobs(data.jobs);
+    if (asked && !data.jobs.some((j) => j.id === asked)) {      // 질문 하나 실행이 끝나면 바로 보여 줌
+      const id = asked;
+      asked = null;
+      showDetails(await api("benchmark/runs/" + id + "/"));
+    }
+    if (data.jobs.some((j) => j.status !== "failed")) schedulePoll();
+  }
+  function schedulePoll() {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(() => {
+      if ($("panel-benchmark").hidden) return;     // 다른 탭으로 가면 멈추고, 돌아오면 다시 불러옴
+      refreshBench().catch(schedulePoll);
+    }, 3000);
+  }
+
+  // ── 질문별 응답 창 ────────────────────────────────────────
+  const labelOf = (list, id) => (list.find((x) => x.id === id) || { label: id }).label;
+  const formatName = (id) => labelOf(config.formats, id);
+  const intentName = (id) => labelOf(config.intents, id);
+
+  function verdict(ok) {
+    return ok == null ? null : el("span", { class: "dv-badge " + (ok ? "is-ok" : "is-bad") }, ok ? "정답" : "오답");
+  }
+
+  /** 기대 결과 {키: 값} → 화면 글자 */
+  function expectedLabel(expected) {
+    const show = { intent: intentName, format: formatName };
+    const name = { format: "양식", intent: "유형", book_codes: "도서", contains: "답변" };
+    const entries = Object.entries(expected);
+    return entries.map(([k, v]) => ("format" in expected ? name[k] + " " : "") + (show[k] ? show[k](v) : [].concat(v).join(", "))).join(" · ");
+  }
+
+  /** 노드가 낸 결과 → [이름, 값] 목록 */
+  function nodeFacts(n) {
+    const o = n.output;
+    const facts = n.node === "analyze" ? [
+      ["유형", o.intent && intentName(o.intent)], ["키워드", (o.keywords || []).join(", ")], ["분야", (o.domains || []).join(", ")],
+      ["난이도", o.level || (o.level_range || []).join("~")], ["목표", o.goal], ["언급한 책", (o.mentioned_books || []).join(", ")],
+      ["단계별 검색어", (o.stage_queries || []).join(" → ")], ["확신도", o.confidence],
+    ] : [["양식", o.format && formatName(o.format)], ["안내", (o.notices || []).join(" ")], ["응답", o.summary]];
+    if (o.retried) facts.push(["재시도", (o.errors || []).join(" / ") || "1회"]);
+    if (o.fallback) facts.push(["대체", "형식 오류로 기본 카드 사용"]);
+    return facts.filter(([, v]) => v != null && v !== "");
+  }
+
+  function nodeCard(n) {
+    const books = n.output.books || [];
+    return el("li", { class: "dv-node" + (n.ok === false || n.error ? " is-bad" : "") },
+      el("div", { class: "dv-node-head" }, el("strong", {}, config.nodes[n.node] || n.node), verdict(n.ok), el("span", { class: "dv-model-sub" }, [n.model, format(n.ms, "ms")].filter(Boolean).join(" · "))),
+      el("dl", {}, nodeFacts(n).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, String(v))])),
+      books.length ? el("details", {}, el("summary", {}, "도서 " + books.length + "권"),
+        el("ol", {}, books.map((b) => el("li", {}, (b.title || "도서 " + b.book_list_id) + (b.score == null ? "" : " (" + b.score.toFixed(3) + ")"))))) : null,
+      n.error ? el("div", { class: "dv-error" }, n.error) : null,
+      n.next ? el("div", { class: "dv-node-next" }, "→ " + (config.nodes[n.next] || n.next)) : null);
+  }
+
+  function resultItem(r, open) {
+    const head = [verdict(r.ok), " " + r.input];
+    const expected = expectedLabel(r.expected);
+    const body = [
+      expected ? el("div", {}, "기대: " + expected) : null,
+      r.output.actual ? el("div", {}, "실제: " + r.output.actual) : null,
+      r.output.top ? el("ol", {}, r.output.top.map((b) => el("li", {}, (b.ok ? "✅ " : "❌ ") + b.title + " (" + b.score + ")"))) : null,
+      (r.error && !r.nodes.some((n) => n.error)) || r.output.note ? el("div", { class: "dv-error" }, r.error || r.output.note) : null,
+    ];
+    if (!r.nodes.length) return el("div", { class: "dv-detail" }, el("div", { class: "dv-detail-q" }, head), body);
+    // 전체 흐름: 지나간 길을 먼저 보여 주고, 펼치면 노드별 응답
+    return el("details", { class: "dv-detail", open: open }, el("summary", {}, el("span", { class: "dv-detail-q" }, head),
+      el("span", { class: "dv-path" }, r.nodes.map((n, i) => [i ? " → " : "", el("span", { class: n.ok === false || n.error ? "is-bad" : "" }, config.nodes[n.node] || n.node)]).flat(), " · " + format(r.ms, "ms"))),
+      body, el("ol", { class: "dv-nodes" }, r.nodes.map(nodeCard)));
+  }
+
+  function modelNames(run) {
+    const roles = config.flow_roles.filter((r) => run.role_models[r]);
+    if (!roles.length) return [el("div", { class: "dv-model-name" }, run.model), el("div", { class: "dv-model-sub" }, providerName(run.provider))];
+    return roles.map((r) => el("div", {}, el("span", { class: "dv-model-sub" }, roleOf(r).label.replace(/ \(LLM\)/, "") + " "), el("span", { class: "dv-model-name" }, run.role_models[r].model)));
+  }
+
+  async function showDetails(run) {
+    $("dvDialogTitle").textContent = labelOf(config.areas, run.role) + " · " + when(run.finished_at);
+    $("dvDialogBody").replaceChildren(el("p", { class: "dv-empty" }, "불러오는 중…"));
+    if (!$("dvDialog").open) $("dvDialog").showModal();
+    try {
+      const data = await api("benchmark/runs/" + run.id + "/");
+      $("dvDialogBody").replaceChildren(el("div", { class: "dv-run-models" }, modelNames(data)), ...data.results.map((r) => resultItem(r, data.results.length === 1)));
+    } catch (e) {
+      $("dvDialogBody").replaceChildren(el("p", { class: "dv-empty" }, e.message));
+    }
+  }
+  $("dvDialogClose").addEventListener("click", () => $("dvDialog").close());
+
+  function renderPicks() {
+    const flow = benchRole === "flow";
+    $("benchModels").hidden = flow;
+    $("flowModels").hidden = $("flowAsk").hidden = !flow;
+    if (flow) { renderFlowPicks(); return; }
+    const kind = roleOf(benchRole).kind;
+    const groups = catalog.providers.filter((p) => p.kinds.includes(kind)).map((p) => {
+      const models = modelsOf(p, kind);
+      return [el("p", { class: "dv-pick-group" }, p.label + (p.error ? " — " + p.error : "")),
+        models.map((m) => el("label", { class: "dv-pick" }, el("input", { type: "checkbox", "data-provider": p.id, value: m.id, onchange: syncStart }), m.id))];
+    });
+    $("benchModels").replaceChildren(...groups.flat(2));
+    syncStart();
+  }
+  /** 전체 흐름: 역할마다 모델 하나. 처음 값은 지금 서비스가 쓰는 모델 */
+  function renderFlowPicks() {
+    $("flowModels").replaceChildren(...config.flow_roles.map((id) => {
+      const role = roleOf(id), current = catalog.current[id];
+      const select = el("select", { "data-role": id, "aria-label": role.label + " 모델" },
+        catalog.providers.filter((p) => p.ready && p.kinds.includes(role.kind)).map((p) => el("optgroup", { label: p.label },
+          modelsOf(p, role.kind).filter((m) => role.kind !== "embedding" || m.space === current.space)
+            .map((m) => el("option", { value: JSON.stringify({ provider: p.id, model: m.id }) }, m.id)))));
+      const value = JSON.stringify({ provider: current.provider, model: current.model });
+      if (![...select.options].some((o) => o.value === value)) select.prepend(el("option", { value: value }, current.model));
+      select.value = value;
+      return el("label", { class: "dv-flow-row" }, el("span", { class: "dv-model-role" }, role.label), select);
+    }));
+    $("benchStart").disabled = false;
+  }
+  async function startFlow(question) {
+    const models = {};
+    $("flowModels").querySelectorAll("select").forEach((s) => { models[s.dataset.role] = JSON.parse(s.value); });
+    const r = await api("benchmark/", "POST", { role: "flow", models: models, question: question });
+    if (question) asked = r.ids[0];
+    await refreshBench();
+  }
+  $("flowAsk").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = e.target.elements.question;
+    busy($("flowAskStart"), "시작 중…", async () => { await startFlow(input.value); input.value = ""; });
+  });
+
+  const picked = () => [...$("benchModels").querySelectorAll("input:checked")];
+  function syncStart() { $("benchStart").disabled = benchRole !== "flow" && picked().length === 0; }
+
+  $("benchStart").addEventListener("click", async (e) => {
+    await busy(e.target, "시작 중…", async () => {
+      if (benchRole === "flow") { await startFlow(""); return; }
+      await api("benchmark/", "POST", { role: benchRole, models: picked().map((i) => ({ provider: i.dataset.provider, model: i.value })) });
+      picked().forEach((i) => { i.checked = false; });
+      await refreshBench();
+    });
+    syncStart();
+  });
+
+  const OPTIONAL = " (선택)";
+
+  // ── 정답 도서 선택 창 ─────────────────────────────────────
+  let books = null;            // [{codes, title, author, difficulty, thumbnail}] (처음 열 때 한 번)
+  const picker = { rows: [], onApply: null, optional: false };
+
+  /** 누르면 선택 창이 열리는 입력칸. 저장할 값은 숨은 input에 쉼표로 넣음 */
+  function bookField(codes, name, optional) {
+    const input = el("input", { type: "hidden", name: name });
+    const field = el("button", { type: "button", class: "dv-book-field", "aria-haspopup": "dialog", "aria-labelledby": "bookFieldLabel bookField", id: "bookField" });
+    function set(next) {
+      codes = next;
+      input.value = codes.join(", ");
+      field.textContent = codes.length ? codes.join(", ") : "도서 선택";
+      field.classList.toggle("is-empty", !codes.length);
+    }
+    set(codes);
+    field.addEventListener("click", async () => {
+      try { await openPicker(codes, set, optional); } catch (e) { notice(e.message, true); }
+    });
+    return el("div", { class: "dv-field" }, el("span", { id: "bookFieldLabel" }, "나와야 할 도서" + (optional ? OPTIONAL : "")), field, input);
+  }
+
+  async function openPicker(selected, onApply, optional) {
+    if (!books) books = (await api("benchmark/books/")).books;
+    const known = new Set(books.flatMap((b) => b.codes));
+    // 지금은 목록에 없는 코드(비활성 도서 등)도 보여 줘서 모르는 새 빠지지 않게 함
+    const missing = selected.filter((c) => !known.has(c)).map((c) => ({ codes: [c], title: "목록에 없는 도서", author: "", difficulty: "", thumbnail: "" }));
+    const rows = missing.concat(books).map((b) => {
+      const kept = b.codes.filter((c) => selected.includes(c));       // 같은 책의 여러 코드 중 이미 저장된 것은 그대로 둠
+      const box = el("input", { type: "checkbox", checked: kept.length > 0, onchange: countPicked });
+      const info = [b.codes.length > 1 ? b.codes[0] + " 외 " + (b.codes.length - 1) + "권" : b.codes[0], b.author, b.difficulty].filter(Boolean).join(" · ");
+      const node = el("label", { class: "dv-book" }, box,
+        b.thumbnail ? el("img", { src: b.thumbnail, alt: "", loading: "lazy" }) : el("span", { class: "dv-book-noimg" }),
+        el("span", { class: "dv-book-text" }, el("span", { class: "dv-book-title" }, b.title), el("span", { class: "dv-model-sub" }, info)));
+      return { box: box, node: node, codes: kept.length ? kept : [b.codes[0]], search: squash([b.title, b.author].concat(b.codes).join(" ")) };
+    });
+    rows.sort((a, b) => b.box.checked - a.box.checked);     // 고른 책을 맨 위에
+    picker.rows = rows;
+    picker.onApply = onApply;
+    picker.optional = optional;
+    $("bookList").replaceChildren(...rows.map((r) => r.node), el("p", { class: "dv-empty", id: "bookNone" }, "검색 결과가 없습니다."));
+    $("bookSearch").value = "";
+    filterBooks();
+    countPicked();
+    $("bookPicker").showModal();
+    $("bookList").scrollTop = 0;
+  }
+  const squash = (s) => s.toLowerCase().replace(/\s+/g, "");
+  function filterBooks() {
+    const q = squash($("bookSearch").value);
+    let shown = 0;
+    picker.rows.forEach((r) => { r.node.hidden = !r.search.includes(q); if (!r.node.hidden) shown += 1; });
+    $("bookNone").hidden = shown > 0;
+  }
+  function countPicked() {
+    const n = picker.rows.filter((r) => r.box.checked).length;
+    $("bookCount").textContent = n + "권 선택";
+    $("bookApply").disabled = n === 0 && !picker.optional;
+  }
+  $("bookSearch").addEventListener("input", filterBooks);
+  $("bookCancel").addEventListener("click", () => $("bookPicker").close());
+  $("bookPicker").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });     // 바깥 배경
+  $("bookApply").addEventListener("click", () => {
+    picker.onApply(picker.rows.filter((r) => r.box.checked).flatMap((r) => r.codes));
+    $("bookPicker").close();
+  });
+
+  // ── 문항 ──────────────────────────────────────────────────
+  function selectField(name, options, value, blank) {
+    const s = el("select", { name: name, required: blank === undefined }, el("option", { value: "" }, blank || "선택하세요"), options.map((o) => el("option", { value: o.id }, o.label)));
+    s.value = value || "";
+    return s;
+  }
+  function flowFields(value) {
+    return [
+      el("label", {}, "나와야 할 응답 양식", selectField("format", config.formats, value.format)),
+      el("label", {}, "나와야 할 질문 유형" + OPTIONAL, selectField("intent", config.intents, value.intent, "채점 안 함")),
+      bookField(value.book_codes || [], "book_codes", true),
+      el("label", {}, "응답에 모두 들어 있어야 할 말" + OPTIONAL, el("input", { name: "contains", value: (value.contains || []).join(", ") })),
+    ];
+  }
+  function readExpected(fields) {
+    if (benchRole !== "flow") return fields.expected.value;
+    return { format: fields.format.value, intent: fields.intent.value, book_codes: fields.book_codes.value, contains: fields.contains.value };
+  }
+
+  function expectedField(value) {
+    if (benchRole === "flow") return flowFields(value || {});
+    const text = Array.isArray(value) ? value.join(", ") : value || "";
+    const select = (options) => selectField("expected", options, text);
+    if (benchRole === "embedding") return bookField(Array.isArray(value) ? value : [], "expected");
+    if (benchRole === "answer") return el("label", {}, "응답에 모두 들어 있어야 할 말", el("input", { name: "expected", value: text, placeholder: "정보처리기사, 기출", required: true }));
+    if (benchRole === "analyzer") return el("label", {}, "나와야 할 질문 유형", select(config.intents));
+    return el("label", {}, "나와야 할 난이도", select(config.difficulties.map((d) => ({ id: d, label: d }))));
+  }
+
+  function editCase(c) {
+    editing = c;
+    $("caseForm").elements.input.value = c ? c.input : "";
+    $("caseForm").elements.input.placeholder = benchRole === "classifier" ? "도서 제목\n도서 소개" : "";
+    $("caseExpected").replaceChildren(...[expectedField(c && c.expected)].flat());
+    $("caseSubmit").textContent = c ? "수정 저장" : "문항 추가";
+    $("caseCancel").hidden = !c;
+    if (c) $("caseForm").scrollIntoView({ block: "center" });
+  }
+
+  function expectedText(c) {
+    if (benchRole === "flow") return expectedLabel(c.expected);
+    if (benchRole === "analyzer") return intentName(c.expected);
+    return Array.isArray(c.expected) ? c.expected.join(", ") : c.expected;
+  }
+
+  async function loadCases() {
+    const role = benchRole;
+    const cases = (await api("benchmark/cases/?role=" + role)).cases;
+    if (role !== benchRole) return;
+    const active = cases.filter((c) => c.is_active).length;
+    $("caseCount").textContent = "사용 " + active + " / 전체 " + cases.length;
+    if (!cases.length) { $("caseTable").replaceChildren(); return; }
+    const act = (path, method, body) => async () => {
+      try { await api(path, method, body); if (editing && method === "DELETE") editCase(null); await loadCases(); } catch (e) { notice(e.message, true); }
+    };
+    $("caseTable").replaceChildren(el("table", { class: "dv-table" },
+      el("thead", {}, el("tr", {}, ["사용", "입력", "기대 결과", ""].map((h) => el("th", {}, h)))),
+      el("tbody", {}, cases.map((c) => el("tr", { class: c.is_active ? "" : "is-off" },
+        el("td", {}, el("input", { type: "checkbox", checked: c.is_active, "aria-label": "이 문항 사용", onchange: act("benchmark/cases/" + c.id + "/", "PATCH", { is_active: !c.is_active }) })),
+        el("td", { class: "dv-input-cell" }, c.input),
+        el("td", {}, expectedText(c)),
+        el("td", { class: "date" }, el("button", { type: "button", class: "dv-link", onclick: () => editCase(c) }, "수정"),
+          el("button", { type: "button", class: "dv-link", onclick: act("benchmark/cases/" + c.id + "/", "DELETE") }, "삭제")))))));
+  }
+
+  $("caseCancel").addEventListener("click", () => editCase(null));
+  $("caseForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const body = { role: benchRole, input: form.elements.input.value, expected: readExpected(form.elements) };
+    busy($("caseSubmit"), "저장 중…", async () => {
+      await api(editing ? "benchmark/cases/" + editing.id + "/" : "benchmark/cases/", editing ? "PATCH" : "POST", body);
+      await loadCases();
+      setTimeout(() => editCase(null));      // busy()가 버튼 글자를 되돌린 뒤에 초기화
+    });
+  });
+
+  async function showBenchmark() {
+    $("benchRoles").replaceChildren(...config.areas.map((r) => el("button", {
+      type: "button", class: "dv-chip", "aria-pressed": String(r.id === benchRole),
+      onclick: () => { benchRole = r.id; run(showBenchmark); },
+    }, r.label)));
+    editCase(null);
+    const list = loadCatalog().then(renderPicks, (e) => $("benchModels").replaceChildren(el("p", { class: "dv-empty" }, e.message)));
+    await Promise.all([refreshBench(), loadCases(), list]);
+  }
+
+  // ── 벤치마크 기록 ─────────────────────────────────────────
+  let historyPage = 1;
+  $("historyArea").append(el("option", { value: "" }, "전체 분야"), ...config.areas.map((a) => el("option", { value: a.id }, a.label)));
+
+  function historyRow(r) {
+    const metrics = areaOf(r.role).metrics.filter((m) => r.metrics[m.key] != null);
+    return el("tr", {},
+      el("td", {}, labelOf(config.areas, r.role)),
+      el("td", {}, modelNames(r), r.question ? el("div", { class: "dv-model-sub" }, "질문: " + r.question) : null),
+      el("td", { class: "date" }, when(r.finished_at)),
+      el("td", {}, el("div", { class: "dv-metrics" }, metrics.map((m) => el("span", { class: "dv-tip-target", "data-tip": METRIC_HELP[m.key] || ACCURACY_HELP[r.role], onmouseenter: showTip, onmouseleave: hideTip },
+        m.label + " ", el("b", {}, format(r.metrics[m.key], m.format)))), el("span", {}, "문항 ", el("b", {}, String(r.metrics.cases || "–"))))),
+      el("td", { class: "date" }, el("button", { type: "button", class: "dv-link", onclick: () => showDetails(r) }, "질문별 응답")));
+  }
+
+  let historyCall = 0;
+  async function showHistory() {
+    const call = ++historyCall;
+    const query = new URLSearchParams({ role: $("historyArea").value, q: $("historyModel").value.trim(), page: historyPage });
+    const data = await api("benchmark/history/?" + query);
+    if (call !== historyCall) return;       // 늦게 온 이전 검색 결과는 버림
+    hideTip();
+    $("historyTable").replaceChildren(data.runs.length ? el("table", { class: "dv-table" },
+      el("thead", {}, el("tr", {}, ["분야", "모델", "일자", "평가지표", ""].map((h) => el("th", {}, h)))),
+      el("tbody", {}, data.runs.map(historyRow))) : el("p", { class: "dv-empty" }, "기록이 없습니다."));
+    const go = (n) => () => { historyPage = n; run(showHistory); };
+    $("historyPages").replaceChildren(...(historyPage > 1 || data.has_next ? [
+      el("button", { type: "button", class: "dv-btn dv-btn--ghost", disabled: historyPage === 1, onclick: go(historyPage - 1) }, "이전"),
+      el("span", { class: "dv-count" }, historyPage + "쪽"),
+      el("button", { type: "button", class: "dv-btn dv-btn--ghost", disabled: !data.has_next, onclick: go(historyPage + 1) }, "다음")] : []));
+  }
+  let historyTimer = null;
+  function filterHistory() { historyPage = 1; run(showHistory); }
+  $("historyArea").addEventListener("change", filterHistory);
+  $("historyModel").addEventListener("input", () => { clearTimeout(historyTimer); historyTimer = setTimeout(filterHistory, 250); });
+
+  // ── 탭 (주소의 #status 등으로 바로 열기) ───────────────────
+  const TABS = { manage: showManage, status: showStatus, benchmark: showBenchmark, history: showHistory };
+  function run(fn) { notice(""); fn().catch((e) => notice(e.message, true)); }
+  function openTab(name) {
+    root.querySelectorAll(".dv-tab").forEach((t) => {
+      const on = t.dataset.tab === name;
+      t.setAttribute("aria-selected", String(on));
+      $("panel-" + t.dataset.tab).hidden = !on;
+    });
+    run(TABS[name]);
+  }
+  root.querySelectorAll(".dv-tab").forEach((t) => t.addEventListener("click", () => {
+    history.replaceState(null, "", "#" + t.dataset.tab);
+    openTab(t.dataset.tab);
+  }));
+  openTab(location.hash.slice(1) in TABS ? location.hash.slice(1) : "manage");
+})();

@@ -11,6 +11,7 @@ urlpatterns = [
     path("", include("books.urls")),
     path("pipeline/", include("data_pipeline.urls")),
     path("chat/", include("chat.urls")),
+    path("dev/", include("devtools.urls")),
 ]
 
 if settings.DEBUG:
