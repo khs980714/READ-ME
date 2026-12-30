@@ -14,6 +14,12 @@ class Settings(BaseSettings):
     # llama-nemotron-embed-1b-v2(2026-08 EOL) 후속. 2048차원으로 DB 컬럼과 동일.
     NVIDIA_EMBEDDING_MODEL: str = "nvidia/nemotron-3.5-embed-1b"
 
+    # 다른 공급자 (개발자 페이지 > 관리에서 역할별로 선택). 키가 비면 목록에 이유를 표시
+    GROQ_API_KEY: str = ""
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    # 로컬 임베딩 서버 (docker-compose local_models, .src/local_models)
+    LOCAL_MODEL_URL: str = "http://local_models:8002"
+
     # Supabase PostgreSQL (pgvector)
     DATABASE_URL: str = ""
 

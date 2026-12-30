@@ -271,6 +271,14 @@ def fetch_synonym_groups() -> list[list[str]]:
             return [[str(t) for t in r[0]] for r in cur.fetchall() if isinstance(r[0], list)]
 
 
+def fetch_dev_settings(prefix: str) -> dict:
+    """개발자 페이지 설정 (Django devtools.DevSetting). 동기 함수 — model_config.py가 TTL 캐시로 호출."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT key, value FROM dev_settings WHERE key LIKE %s", (escape_like(prefix) + "%",))
+            return dict(cur.fetchall())
+
+
 @_in_thread
 def category_book_ids(name: str) -> list[int]:
     """카테고리(정확히 일치)에 속한 비치 도서 → book_list_id 목록 (난이도·최신순, 항상 같은 순서)."""

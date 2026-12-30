@@ -46,7 +46,7 @@ _retry_on_rate_limit = retry(
 @_retry_on_rate_limit
 async def _call_llm(prompt: str) -> str:
     """Rate-limit 재시도 포함 LLM 단일 호출. 응답 텍스트를 반환."""
-    response = await get_llm().ainvoke([HumanMessage(content=prompt)])
+    response = await get_llm("classifier").ainvoke([HumanMessage(content=prompt)])
     return response.content.strip()
 
 

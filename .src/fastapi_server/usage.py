@@ -16,6 +16,12 @@ def start() -> dict:
     return usage
 
 
+def record_embedding() -> None:
+    usage = _current.get()
+    if usage is not None:
+        usage["embed_calls"] = usage.get("embed_calls", 0) + 1
+
+
 def record(message) -> None:
     usage = _current.get()
     if usage is None:

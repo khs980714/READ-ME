@@ -1,7 +1,7 @@
 """
-LLM / Embedding 클라이언트 — NVIDIA NIM (OpenAI 호환 엔드포인트)
-- LLM:       NVIDIA_LLM_MODEL       (예: meta/llama-3.1-70b-instruct)
-- Embedding: NVIDIA_EMBEDDING_MODEL (예: nvidia/llama-nemotron-embed-1b-v2)
+LLM / Embedding 클라이언트 (모든 공급자를 OpenAI 호환 API로 호출)
+- 공급자(Local · NVIDIA NIM · Groq): providers.py
+- 역할별 모델 선택: model_config.py (개발자 페이지 > 관리, 없으면 .env 기본값)
 """
 
 import logging
@@ -10,7 +10,10 @@ from functools import lru_cache
 from langchain_openai import ChatOpenAI
 from openai import AsyncOpenAI
 
+import usage
 from config import settings
+from model_config import ModelRef, get_model
+from providers import PROVIDERS, Provider
 
 logger = logging.getLogger(__name__)
 
@@ -35,57 +38,76 @@ def _truncate(text: str, max_chars: int = _MAX_EMBED_CHARS) -> str:
     return truncated
 
 
-@lru_cache(maxsize=4)
-def get_llm(role: str = "answer") -> ChatOpenAI:
-    """NVIDIA NIM LLM (OpenAI 호환).
+# 역할별 (temperature, max_tokens)
+_LLM_PARAMS = {"answer": (0.3, 2048), "analyzer": (0.0, 512), "classifier": (0.3, 2048)}
 
-    role:
-      - "answer":   답변 작성기 · 난이도/카테고리 분류 (NVIDIA_LLM_MODEL)
-      - "analyzer": 질문 분석기 (NVIDIA_ANALYZER_MODEL, 비어 있으면 NVIDIA_LLM_MODEL)
+
+def get_llm(role: str = "answer") -> ChatOpenAI:
+    """역할에 지정된 공급자·모델의 LLM 클라이언트.
+
+    role: "answer"(답변 작성기) · "analyzer"(질문 분석기) · "classifier"(난이도·카테고리·동의어 분류)
     """
-    model = settings.NVIDIA_LLM_MODEL
-    temperature, max_tokens = 0.3, 2048
-    if role == "analyzer":
-        model = settings.NVIDIA_ANALYZER_MODEL or settings.NVIDIA_LLM_MODEL
-        temperature, max_tokens = 0.0, 512
+    ref = get_model(role)
+    return _build_llm(ref.provider, ref.model, *_LLM_PARAMS[role])
+
+
+@lru_cache(maxsize=32)
+def _build_llm(provider_id: str, model: str, temperature: float, max_tokens: int) -> ChatOpenAI:
+    provider = _provider(provider_id)
+    extra = {}
+    if provider_id == "nvidia":   # 다른 공급자는 모르는 필드를 거부하므로 NIM에만 보냄
+        extra["extra_body"] = {"chat_template_kwargs": {"enable_thinking": settings.LLM_ENABLE_THINKING}}
     return ChatOpenAI(
         model=model,
-        api_key=settings.NVIDIA_API_KEY,
-        base_url=settings.NVIDIA_NIM_BASE_URL,
+        api_key=provider.api_key,
+        base_url=provider.base_url,
         temperature=temperature,
         max_tokens=max_tokens,
         timeout=45,
         max_retries=1,
-        extra_body={"chat_template_kwargs": {"enable_thinking": settings.LLM_ENABLE_THINKING}},
+        stream_usage=True,        # 스트리밍 응답에서도 토큰 사용량을 받음
+        **extra,
     )
 
 
-_nim_client: AsyncOpenAI | None = None
+def _provider(provider_id: str) -> Provider:
+    provider = PROVIDERS[provider_id]
+    if not provider.ready:
+        raise RuntimeError(f"{provider.label} 공급자를 쓸 수 없습니다: .env에 {provider.key_name}가 없습니다.")
+    return provider
 
 
-def _get_nim_client() -> AsyncOpenAI:
-    global _nim_client
-    if _nim_client is None:
-        _nim_client = AsyncOpenAI(
-            api_key=settings.NVIDIA_API_KEY,
-            base_url=settings.NVIDIA_NIM_BASE_URL,
-        )
-    return _nim_client
+@lru_cache(maxsize=8)
+def _embed_client(provider_id: str) -> AsyncOpenAI:
+    provider = _provider(provider_id)
+    # openai 기본 대기는 10분 → 엔드포인트가 응답하지 않으면 챗봇이 멈춘 것처럼 보이므로 짧게
+    return AsyncOpenAI(api_key=provider.api_key, base_url=provider.base_url,
+                       timeout=provider.embed_timeout, max_retries=0)
 
 
-async def get_embeddings(text: str, input_type: str = "passage") -> list[float]:
-    """NVIDIA NIM Embedding API로 벡터 생성.
-
-    Args:
-        text: 임베딩할 텍스트 (내부에서 512 토큰 한도에 맞게 자동 잘림)
-        input_type: "passage" (도서 저장용) | "query" (검색 쿼리용)
-    """
-    safe_text = _truncate(text)
-    client = _get_nim_client()
+async def embed_texts(ref: ModelRef, texts: list[str], input_type: str, timeout: float | None = None) -> list[list[float]]:
+    """지정한 모델로 여러 텍스트를 임베딩 (차원 검사 없음 — 벤치마크는 차원이 다른 모델도 비교)."""
+    client = _embed_client(ref.provider)
+    if timeout:
+        client = client.with_options(timeout=timeout)
     response = await client.embeddings.create(
-        model=settings.NVIDIA_EMBEDDING_MODEL,
-        input=safe_text,
+        model=ref.model,
+        input=[_truncate(t) for t in texts],
         encoding_format="float",
         extra_body={"input_type": input_type},
     )
-    return response.data[0].embedding
+    return [d.embedding for d in sorted(response.data, key=lambda d: d.index)]
+
+
+async def get_embeddings(text: str, input_type: str = "passage") -> list[float]:
+    """서비스에 지정된 임베딩 모델로 벡터 생성.
+
+    Args:
+        text: 임베딩할 텍스트 (_MAX_EMBED_CHARS 자에서 자름)
+        input_type: "passage" (도서 저장용) | "query" (검색 쿼리용)
+    """
+    usage.record_embedding()
+    vector = (await embed_texts(get_model("embedding"), [text], input_type))[0]
+    if len(vector) != settings.EMBEDDING_DIM:
+        raise RuntimeError(f"임베딩 차원 불일치: 모델={len(vector)}, DB={settings.EMBEDDING_DIM}")
+    return vector

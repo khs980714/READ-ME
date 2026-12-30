@@ -60,7 +60,8 @@ def auto_classify_book(
 def generate_embedding(book_list_id: int, title: str, description: str) -> bool:
     """FastAPI /embed/book 호출 → book_embeddings 적재."""
     try:
-        resp = model_server.post("/embed/book", {"book_list_id": book_list_id, "title": title, "description": description}, timeout=30)
+        resp = model_server.post("/embed/book", {"book_list_id": book_list_id, "title": title, "description": description},
+                                 timeout=90)   # 로컬 임베딩(CPU)은 긴 소개글이면 10초 이상 걸리고, 작업이 겹치면 차례를 기다림
         resp.raise_for_status()
         return True
     except Exception as exc:
