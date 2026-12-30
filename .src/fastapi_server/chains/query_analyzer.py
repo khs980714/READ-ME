@@ -5,6 +5,7 @@ LLM 실패 시에도 대화가 끊기지 않도록 정규식 기반 최소 분�
 
 import logging
 import re
+from collections.abc import Callable
 
 from langchain_core.messages import HumanMessage
 from openai import RateLimitError
@@ -60,13 +61,21 @@ def _complete(analysis: QueryAnalysis, question: str) -> QueryAnalysis:
     return analysis
 
 
-async def analyze_question(question: str, history: list[dict]) -> QueryAnalysis:
+async def analyze_with_llm(question: str, history: list[dict]) -> QueryAnalysis:
+    """LLM 분석만 (실패하면 예외). 벤치마크는 규칙 대체 없이 모델 실력만 보려고 이 함수를 씀."""
     prompt = render_prompt(_PROMPT, {"history": _format_history(history), "question": question})
+    data = await invoke_json("analyzer", [HumanMessage(content=prompt)])
+    return _complete(QueryAnalysis.model_validate(data), question)
+
+
+async def analyze_question(question: str, history: list[dict],
+                           on_fallback: Callable[[Exception], None] | None = None) -> QueryAnalysis:
     try:
-        data = await invoke_json("analyzer", [HumanMessage(content=prompt)])
-        return _complete(QueryAnalysis.model_validate(data), question)
+        return await analyze_with_llm(question, history)
     except RateLimitError:
         raise
     except Exception as exc:  # 파싱·검증·네트워크 오류 → 규칙 기반 대체
         logger.warning("질문 분석 실패, 규칙 기반으로 대체: %s", exc)
+        if on_fallback:
+            on_fallback(exc)
         return _complete(fallback_analysis(question), question)

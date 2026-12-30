@@ -18,7 +18,7 @@ os.environ.setdefault("LANGCHAIN_API_KEY", settings.LANGCHAIN_API_KEY)
 os.environ.setdefault("LANGCHAIN_TRACING_V2", str(settings.LANGCHAIN_TRACING_V2).lower())
 os.environ.setdefault("LANGCHAIN_PROJECT", settings.LANGCHAIN_PROJECT)
 
-from routers import chat, embed  # noqa: E402
+from routers import chat, embed, models  # noqa: E402
 
 
 def _verify_embedding_dim() -> None:
@@ -144,6 +144,7 @@ app.add_middleware(
 
 app.include_router(chat.router, prefix="/chat", tags=["chat"])
 app.include_router(embed.router, prefix="/embed", tags=["embed"])
+app.include_router(models.router, prefix="/models", tags=["models"])
 
 
 @app.get("/health")

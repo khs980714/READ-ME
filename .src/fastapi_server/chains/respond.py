@@ -10,6 +10,7 @@ from chains.composer import PROMPT_VERSIONS, compose
 from chains.query_analyzer import ANALYZER_PROMPT_VERSION, analyze_question
 from chains.search import SearchResult, book_toc, book_toc_target, gather_candidates, topic_terms, wants_full_toc
 from chains.toc import match_toc, toc_tree
+from chains.trace import Trace, error_text
 from chains import server_blocks
 from chains.keywords import normalize_question
 from formats.registry import FORMATS, pick_format
@@ -73,15 +74,20 @@ def _summary(envelope: dict, titles: dict[int, str]) -> str:
     return "\n".join(p for p in parts if p)[:1500]
 
 
-async def respond(message: str, history: list[dict], exclude_ids: list[int]) -> ChatResult:
+async def respond(message: str, history: list[dict], exclude_ids: list[int],
+                  trace: Trace | None = None) -> ChatResult:
+    """trace를 주면 거친 노드와 노드별 결과가 담김 (중간에 예외가 나도 그때까지의 기록이 남음).
+    """
+    trace = trace or Trace()
     t0 = time.perf_counter()
     llm_usage = usage.start()
     question = normalize_question(message.strip())
-    analysis = await analyze_question(question, history)
+    with trace.node("analyze", "analyzer") as node:
+        analysis = await analyze_question(question, history, lambda exc: node.update(error=error_text(exc)))
+        node["output"] = analysis.model_dump()
     t_analyze = time.perf_counter()
 
     intent = analysis.intent
-    fmt = pick_format(analysis)
     exclude = set(exclude_ids) if (analysis.is_rephrase or analysis.dissatisfaction_signal) else set()
 
     meta = {
@@ -97,14 +103,19 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int]) -> 
     #  - "○○에 클래스 나와?" (toc_lookup + 책 지목) → 그 책 목차에서만 찾고, 찾은 장을 펼쳐 강조
     toc_target, other_editions = None, []
     full_toc = wants_full_toc(question)
-    if intent != "out_of_scope" and (full_toc or (intent == "toc_lookup" and (analysis.mentioned_books or "목차" in question))):
-        toc_target, other_editions = await book_toc_target(question, analysis)
+    with trace.node("route") as node:
+        fmt = pick_format(analysis)
+        if intent != "out_of_scope" and (full_toc or (intent == "toc_lookup" and (analysis.mentioned_books or "목차" in question))):
+            toc_target, other_editions = await book_toc_target(question, analysis)
+        node["output"] = {"format": fmt if toc_target is None else "toc_full"}
 
     if intent == "out_of_scope":
-        envelope = server_blocks.out_of_scope()
+        with trace.node("server"):
+            envelope = server_blocks.out_of_scope()
         res = None
     elif toc_target is not None:
-        book = await book_toc(toc_target)
+        with trace.node("toc"):
+            book = await book_toc(toc_target)
         tree = toc_tree(book["toc"]) if book else []
         name = (book["title"] + (f" {book['edition']}" if book.get("edition") and book["edition"] not in book["title"] else "")) if book else "도서"
         terms = [] if full_toc else topic_terms(analysis, name)
@@ -116,16 +127,28 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int]) -> 
         scores = {toc_target: 1.0}
         res = None
     else:
-        res: SearchResult | None = await gather_candidates(question, analysis, fmt, exclude)
-        fmt = res.format
+        with trace.node("search", "embedding") as node:
+            res: SearchResult | None = await gather_candidates(question, analysis, fmt, exclude)
+            fmt = res.format
+            node["output"] = {
+                "format": fmt, "notices": res.notices,
+                "books": [{"book_list_id": i} for i in res.table_ids] or [
+                    {"book_list_id": c["book_list_id"], "score": c.get("score", 0.0)} for c in res.candidates],
+            }
+            if not llm_usage.get("embed_calls"):    # 제목·카테고리 검색만으로 끝나 임베딩을 쓰지 않음
+                node.update(provider="", model="")
         if fmt == "book_table":
-            envelope = server_blocks.book_table(res.keyword, res.table_ids, res.table_total, res.hidden_old,
-                                                all_ids=res.table_all_ids, intent=intent,
-                                                followups=res.followups)
+            with trace.node("server"):
+                envelope = server_blocks.book_table(res.keyword, res.table_ids, res.table_total, res.hidden_old,
+                                                    all_ids=res.table_all_ids, intent=intent,
+                                                    followups=res.followups)
         elif not res.candidates:
-            envelope = server_blocks.no_results(intent, analysis.keywords[0] if analysis.keywords else "")
+            with trace.node("server"):
+                envelope = server_blocks.no_results(intent, analysis.keywords[0] if analysis.keywords else "")
         else:
-            out = await compose(question, analysis, res, intent, history)
+            with trace.node("compose", "answer") as node:
+                out = await compose(question, analysis, res, intent, history)
+                node["output"] = {"retried": out.retried, "fallback": out.fallback, "errors": out.errors}
             envelope = out.envelope
             meta.update({
                 "prompt_version": {**meta["prompt_version"], "composer": PROMPT_VERSIONS.get(fmt, "")},
@@ -153,7 +176,9 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int]) -> 
     meta["timing_ms"] = {"analyze": round((t_analyze - t0) * 1000), "total": round((t_end - t0) * 1000)}
     meta["candidate_count"] = len(res.candidates) if res else 0
     meta["usage"] = dict(llm_usage)
-    return ChatResult(envelope=envelope, summary=_summary(envelope, titles), recommendations=recommendations, meta=meta)
+    summary = _summary(envelope, titles)
+    trace.nodes[-1]["output"].update(format=envelope["format"], summary=summary, books=[{"book_list_id": i} for i in ids])
+    return ChatResult(envelope=envelope, summary=summary, recommendations=recommendations, meta=meta)
 
 
 __all__ = ["respond", "ChatResult", "FORMATS"]
