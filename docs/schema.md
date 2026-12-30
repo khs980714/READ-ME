@@ -209,6 +209,20 @@
 | source | varchar(10) |  | `seed`(초기값) · `ai`(AI 추출) · `manual`(직접 입력) |
 | created_at · updated_at | timestamptz |  |  |
 
+### `dev_*` (개발자 페이지)
+
+| 테이블 | 내용 |
+|---|---|
+| `dev_settings` | 실행 중 설정 (키-값). `model.<역할>` = `{provider, model}`, `chat.streaming` = bool. FastAPI `model_config.py`도 직접 읽음 |
+| `dev_model_health` | 모델 점검 기록 (30일 보관). 역할별 최근 행이 현재 상태 |
+| `dev_benchmark_cases` | 벤치마크 문항 — 분야·입력·기대 결과 |
+| `dev_benchmark_runs` | 벤치마크 기록 1회 = 1줄 — 분야(`role`)·모델·일자·평가지표(`metrics`). `flow`(전체 흐름)는 역할별 모델을 `role_models`에 둠. `question`이 있으면 문항 대신 그 질문 하나만 실행한 기록 (채점·비교표 제외) |
+| `dev_benchmark_results` | 기록에 이어지는 질문별 응답 — `run_id` FK(cascade), `case_id` FK(문항 삭제 시 null). 입력·기대 결과를 복사해 두어 문항을 고쳐도 기록은 그대로 |
+| `dev_benchmark_nodes` | 전체 흐름에서 질문 1개가 거친 노드 — `result_id` FK(cascade), `seq` 순서, `node`·`model`·`output`·`next_node`·`ok`·`ms` |
+| `dev_benchmark_vectors` | 벤치마크용 도서 벡터 캐시 (서비스의 `book_embeddings`와 별개) |
+
+---
+
 ## 주요 인덱스 · 제약
 
 | 대상 | 내용 |

@@ -16,6 +16,7 @@
 |---|---|---|
 | Django | `.src/django_server/` | 웹 UI, REST API, 도서 관리, 파이프라인 커맨드 |
 | FastAPI | `.src/fastapi_server/` | LLM 추론, 임베딩, 질문 분류, LangChain 체인 |
+| 로컬 임베딩 | `.src/local_models/` | 공개 가중치를 CPU로 실행 (OpenAI 호환 API, 포트 8002) |
 | PostgreSQL | Docker `db` | pgvector 포함, 포트 5432 |
 
 ---
@@ -34,7 +35,11 @@ docker exec read-me-backend-1 python manage.py reembed_books
 
 # 챗봇 테스트
 docker exec read-me-backend-1 python manage.py test chat --keepdb
-docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_blocks
+docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_blocks tests.test_models
+docker exec read-me-backend-1 python manage.py test devtools --keepdb
+
+# 벤치마크 기본 문항·이전 측정 결과 넣기 (최초 1회)
+docker exec read-me-backend-1 python manage.py seed_benchmark
 
 # 도서 데이터 수집 (외부 도서 사이트 → LLM → 임베딩) — 관리자 웹 UI(/pipeline/) 또는 run_pipeline 커맨드로 실행
 ```
@@ -48,6 +53,8 @@ docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_block
 | `DATABASE_URL` | `postgresql://readme:readme1234@db:5432/readme_db` |
 | `NVIDIA_NIM_BASE_URL` / `NVIDIA_LLM_MODEL` | LLM 엔드포인트 (챗봇 분석기·작성기, 난이도 분류). `NVIDIA_ANALYZER_MODEL`로 분석기만 분리 가능 |
 | `NVIDIA_EMBEDDING_MODEL` / `NVIDIA_API_KEY` | 임베딩 생성 |
+| `GROQ_API_KEY` / `LOCAL_MODEL_URL` | 다른 모델 공급자 (개발자 페이지에서 선택) |
+| `DISCORD_ALERT_WEBHOOK_URL` | 모델 이상·복구 알림 웹훅. 비우면 알림 없음 |
 | `LANGCHAIN_API_KEY` / `LANGCHAIN_PROJECT` | LangSmith 트레이싱 |
 | `MODEL_SERVER_URL` | Django → FastAPI URL (`http://fastapi_server:8001`) |
 | `INTERNAL_API_TOKEN` | Django → FastAPI 내부 인증 (`X-Internal-Token`). 배포 시 필수 |
@@ -68,6 +75,10 @@ docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_block
 - **응답 = 블록 JSON**: LLM은 `book_list_id`만 고르고 도서 표시 값은 Django(`books.services.book_cards_payload`)가 채움. 양식 추가 시 `schemas/blocks.py` · `formats/registry.py` · `prompts/composer/formats/*.md` · `static/js/chatbot_blocks.js` 네 곳을 함께 수정 (설계: `docs/chatbot-design.md`)
 - **도서 카드**: `book_cards`·`book_table`(키워드 검색)·`level_ladder`(난이도별 묶음)·`roadmap`·`toc_match`(일치한 목차 줄을 카드 안에)·`cert_kit`(탭·세트)는 같은 가로 캐러셀 카드(`slideCard`)로 표시 (마우스 드래그·터치 스와이프·좌우 반투명 화살표). 번호 붙은 세로 단계(제목·목표)는 순서가 의미 있는 `roadmap`에만 쓰고, 단계마다 도서 추천과 같은 카드 캐러셀을 넣음. 카드 배지(highlight) 없음. 모바일도 동일.
 - **로드맵 조건·검색**: `goal_oriented`이거나, `specific_search`·`level_based`인데 "뭐부터·순서대로·로드맵"을 물으면(`wants_order`, 분석기 + `query_analyzer._ORDER_RE` 보완) `roadmap`. 분석기가 만든 `stage_queries`(단계별 검색어)마다 따로 검색하고, 단계 주제어가 책 정보에 없는 책은 뺌 (`search._goal`·`_stage_books`)
+- **모델 선택**: 역할(`answer`·`analyzer`·`classifier`·`embedding`)마다 공급자·모델을 개발자 페이지(`/dev/`)에서 바꿈. DB `dev_settings` → 없으면 `.env`. 공급자는 FastAPI `providers.py`, 역할은 `model_config.ROLES`와 Django `devtools.models.Role`을 함께 수정
+- **전체 흐름 벤치마크**: `respond()`가 거친 노드(`analyze`→`route`→`search`→`compose`, 또는 `server`·`toc`에서 끝)를 `chains/trace.py`에 기록 → `POST /models/flow` → `dev_benchmark_runs`→`_results`→`_nodes`. 틀리면 처음 어긋난 노드를 오답으로 채점(`benchmark.judge_flow`). 노드·응답 양식을 추가하면 Django `benchmark.NODES`·`FORMATS`도 수정
+- **로컬 모델 켜고 끄기**: 임베딩으로 Local을 고른 동안만 `local_models`가 모델을 메모리에 올림. 저장 시·벤치마크 종료 시·`model_monitor`가 20초마다 `client.sync_local()` → FastAPI `PUT /models/local` → 로컬 서버 `PUT /models/selected`
+- **임베딩 호환**: 같은 벡터 공간(`providers._SPACES`)의 모델끼리만 화면에서 바꿀 수 있음. NIM `nemotron-3.5-embed-1b`와 로컬 `Nemotron-3-Embed-1B-BF16`은 같은 벡터를 만듦. 다른 모델은 차원 마이그레이션 + `reembed_books` + 임계값 조정 필요
 - **데이터 수집 파이프라인**: 외부 도서 사이트 스크래핑 → LLM 난이도 분류 → 임베딩 생성. Naver API 미사용.
 - **도메인 상수 기준**: 난이도·카테고리·intent는 FastAPI `constants.py`, Django `BookList.Difficulty` · DB `categories` 테이블 · `ChatMessage.QuestionType`. 바꿀 때 양쪽을 함께 수정 (FastAPI 시작 시 카테고리 불일치 경고). 프런트 JS는 하드코딩하지 말고 `json_script`(`difficulty-order`)로 받음.
 - **검색 동의어(한·영 표기)**: DB `search_synonyms` 한 곳 (도서 수정 화면·데이터 관리 화면에서 편집, 도서 추가·제목/소개 수정 시 AI가 자동 추출). Django `books/services/synonyms.py`, FastAPI `chains/keywords.py`는 1분 캐시로 읽고 DB 실패 시 내장 `_GROUPS` 사용

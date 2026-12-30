@@ -21,6 +21,7 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 | `/stats/` | 매니저 | 통계 |
 | `/manage/` · `/manage/add/` · `/manage/<pk>/edit/` | 매니저 | 도서 관리 · 추가 · 수정 |
 | `/pipeline/` | 매니저 | 데이터 관리 (수집·분류·임베딩 작업) |
+| `/dev/` | 관리자 | 개발자 (관리 · 서버 상태 · 모델 벤치마크 · 벤치마크 기록 탭) |
 | `/members/` · `/members/courses/` · `/members/usage/` | 관리자 | 계정 관리 · 교육과정 편집 · 개인별 AI 챗봇 사용량(토큰, `?period=today|7d|30d|all`) (`/accounts/manage/`, `/accounts/courses/`는 리다이렉트) |
 | `/accounts/login/` | Discord 로그인 | 관리자 로그인 |
 | `/accounts/onboarding/` | Discord 로그인 | 최초 가입 시 교육과정·기수 선택 |
@@ -142,6 +143,24 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 | GET `/pipeline/thumbnails/scan/` | `{count, files}` (DB가 참조하지 않는 `thumbnails/` 파일) |
 | POST `/pipeline/thumbnails/clean/` | `{deleted, failed, files}` |
 
+### 1-6. 개발자 페이지 (관리자, 아니면 403)
+
+| 요청 | 내용 |
+|---|---|
+| GET `/dev/api/catalog/` | 공급자별 모델 목록, 역할별 현재 모델, `streaming` |
+| POST `/dev/api/settings/` | `{role, provider, model}` 또는 `{streaming}`. 모델은 응답을 확인한 뒤 저장. 도서 벡터와 호환되지 않는 임베딩은 409 |
+| GET `/dev/api/status/` | `{services, models, next_check_at, alert_ready}` |
+| POST `/dev/api/status/check/` | 지금 모델 점검 |
+| GET·POST `/dev/api/benchmark/` | `?role=` 비교표·진행 중 작업 / `{role, models: [{provider, model}]}` 테스트 시작(202). 전체 흐름은 `{role: "flow", models: {analyzer, answer, embedding: {provider, model}}, question?}` |
+| GET `/dev/api/benchmark/history/` | 지난 기록 전부 (최근 순, 20건씩) `?role=&q=모델 이름&page=` |
+| GET·DELETE `/dev/api/benchmark/runs/<id>/` | 질문별 응답 `results: [{input, expected, output, ok, ms, error, nodes}]` / 기록 삭제 |
+| GET `/dev/api/benchmark/books/` | 문항의 정답으로 고를 수 있는 도서 `{books: [{codes, title, author, difficulty, thumbnail}]}` |
+| GET·POST `/dev/api/benchmark/cases/` | 문항 목록 / 추가 `{role, input, expected}` |
+| PATCH·DELETE `/dev/api/benchmark/cases/<id>/` | 문항 수정 / 삭제 |
+
+채팅 스트리밍: 설정이 켜져 있고 메시지 전송 요청의 `Accept`가 `text/event-stream`이면 SSE로 응답합니다.
+이벤트는 `stage`(analyze·search·compose) → `text`(첫 문단, 지금까지의 전체) → `done`(일괄 응답과 같은 `{session, reply}`) 또는 `error`.
+
 ---
 
 ## 2. FastAPI 모델 서버 (포트 8001, Django만 호출)
@@ -171,6 +190,12 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 
 #### POST `/embed/classify-category`
 `{title, description}` → `{categories: [이름]}` (DB `categories`에 있는 이름만, 실패 시 `IT 교양`)
+
+#### POST `/chat/respond/stream`
+`/chat/respond`와 같은 요청. NDJSON으로 `stage` · `text` · 마지막에 `final {data}` 또는 `error {status}`
+
+#### `/models/*` (개발자 페이지용)
+GET `catalog` · POST `check`(짧은 호출로 동작 확인) · POST `embed`(저장하지 않는 임베딩) · PUT `local`(로컬 모델 서버를 현재 선택에 맞춰 올리거나 내림) · POST `run`(분석기·분류기·답변을 지정 모델로 1회 실행) · POST `flow`(질문 1개를 챗봇 전체 과정에 넣고 거친 노드별 결과 `nodes: [{node, provider, model, output, next, ms, error}]` 반환)
 
 #### GET `/health`
 `{"status": "ok"}` — 인증 없음 (docker 헬스체크)

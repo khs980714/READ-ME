@@ -15,6 +15,8 @@
 | **db** (PostgreSQL 16 + pgvector) | `5432` | 도서·임베딩(2048차원, HNSW)·계정·채팅 |
 | **redis** | `6379` | Django 캐시, 챗봇 사용량 제한 카운터 |
 | **chat_purge** | — | 1시간마다 `purge_inactive_chats` (만료 채팅 삭제) |
+| **local_models** | `127.0.0.1:8002` | 로컬 임베딩 서버 (CPU, `.src/local_models`). 공개 가중치를 OpenAI 호환 API로 제공. 임베딩으로 Local을 고른 동안만 모델을 메모리에 올림. 모델 파일은 `hf_cache` 볼륨 |
+| **model_monitor** | — | 사용 중인 모델 자동 점검 → 이상·복구 시 Discord 알림 (`monitor_models --loop`) |
 
 backend·fastapi_server·db·redis는 헬스체크가 있습니다 (`docker compose ps`).
 
@@ -27,8 +29,10 @@ graph LR
         DB["PostgreSQL 16 + pgvector"]
         Redis["Redis"]
         Purge["chat_purge"]
+        Local["local_models :8002"]
+        Monitor["model_monitor"]
     end
-    NVIDIA["NVIDIA NIM (LLM·임베딩)"]
+    NVIDIA["NVIDIA NIM · Groq (LLM·임베딩)"]
     Scrap["외부 도서 사이트 (스크래핑, BOOK_SCRAP_DOMAIN)"]
     Discord["Discord OAuth2"]
     LangSmith["LangSmith"]
@@ -39,6 +43,9 @@ graph LR
     Django --> Redis
     FastAPI --> DB
     Purge --> DB
+    FastAPI -- "임베딩 (선택 시)" --> Local
+    Monitor -- "/models/check" --> FastAPI
+    Monitor -- "웹훅" --> Discord
     FastAPI -- HTTPS --> NVIDIA
     Django -- HTTPS --> Scrap
     Django -- HTTPS --> Discord
