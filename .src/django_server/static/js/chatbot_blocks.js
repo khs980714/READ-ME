@@ -229,6 +229,24 @@
     return box;
   }
 
+  // 넓은 질문: 갈래별 묶음 (이름 · 종 수 · 카드 캐러셀 · 묶음마다 더 보기)
+  function renderBookGroups(b) {
+    const box = el("div", "cb-cards-block cb-levels");
+    (b.groups || []).forEach((g) => {
+      const rows = (g.rows || []).filter((r) => r.book);
+      if (!rows.length) return;
+      const group = el("section", "cb-level-group");
+      const head = el("div", "cb-level-head");
+      head.appendChild(el("span", "cb-group-name", g.label));
+      head.appendChild(el("span", "cb-level-tip", g.total + "종"));
+      group.appendChild(head);
+      group.appendChild(carousel(rows.map((r) => slideCard({ book: r.book }))));
+      if (g.more_url) group.appendChild(link(g.more_url, "cb-link-btn", "도서 목록에서 더 보기 →"));
+      box.appendChild(group);
+    });
+    return box;
+  }
+
   // 수준별 추천: 순서 번호 없이 난이도별 묶음(배지 · 한 줄 설명 · 카드 캐러셀). 단계 번호는 로드맵에만
   function renderLadder(b) {
     const box = el("div", "cb-cards-block cb-levels");
@@ -490,6 +508,7 @@
     clarify: renderClarify,
     book_cards: renderBookCards,
     book_table: renderBookTable,
+    book_groups: renderBookGroups,
     level_ladder: renderLadder,
     roadmap: renderRoadmap,
     cert_kit: renderCertKit,

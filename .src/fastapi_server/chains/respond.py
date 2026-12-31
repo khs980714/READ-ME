@@ -4,6 +4,7 @@
 """
 
 import time
+from itertools import chain, zip_longest
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -12,9 +13,9 @@ from chains.query_analyzer import ANALYZER_PROMPT_VERSION, analyze_question
 from chains.search import SearchResult, book_toc, book_toc_target, gather_candidates, topic_terms, wants_full_toc
 from chains.toc import match_toc, toc_tree
 from chains.trace import Trace, error_text
-from chains import server_blocks
+from chains import broad, server_blocks
 from chains.keywords import normalize_question
-from formats.registry import FORMATS, pick_format
+from formats.registry import BOOK_GROUPS_FORMAT, FORMATS, pick_format
 import usage
 
 RECOMMENDATION_LIMIT = 10
@@ -52,6 +53,15 @@ def _collect_ids(blocks: list[dict]) -> list[int]:
     return ids
 
 
+def _recommended_ids(blocks: list[dict]) -> list[int]:
+    """추천 기록에 남길 도서. 갈래별 묶음은 한 갈래로 쏠리지 않게 묶음마다 번갈아 뽑음."""
+    groups = next((b["groups"] for b in blocks if b["type"] == "book_groups"), None)
+    if groups is None:
+        return _collect_ids(blocks)[:RECOMMENDATION_LIMIT]
+    rounds = chain.from_iterable(zip_longest(*([r["book_list_id"] for r in g["rows"]] for g in groups)))
+    return list(dict.fromkeys(i for i in rounds if i is not None))[:RECOMMENDATION_LIMIT]
+
+
 def _summary(envelope: dict, titles: dict[int, str]) -> str:
     """대화 기록·관리자 화면·다음 턴 분석용 평문 요약."""
     parts: list[str] = []
@@ -63,6 +73,8 @@ def _summary(envelope: dict, titles: dict[int, str]) -> str:
             parts.append(f"{b['question']} ({' / '.join(b['options'])})")
         elif t == "book_table":
             parts.append(f"'{b['keyword']}' 관련 도서 {b['total']}종 목록")
+        elif t == "book_groups":
+            parts.append(f"{b['topic']} 도서를 {b['axis']}별로: " + ", ".join(f"{g['label']} {g['total']}종" for g in b["groups"]))
         elif t == "comparison":
             parts.append(b["verdict"])
         elif t == "book_detail":
@@ -108,12 +120,22 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int],
     #  - "○○ 목차 알려줘" → 전체 목차
     #  - "○○에 클래스 나와?" (toc_lookup + 책 지목) → 그 책 목차에서만 찾고, 찾은 장을 펼쳐 강조
     toc_target, other_editions = None, []
+    groups: list[broad.Group] = []      # 넓은 질문을 갈래별로 나눠 보여줄 때만
     full_toc = wants_full_toc(question)
     with trace.node("route") as node:
         fmt = pick_format(analysis)
         if intent != "out_of_scope" and (full_toc or (intent == "toc_lookup" and (analysis.mentioned_books or "목차" in question))):
             toc_target, other_editions = await book_toc_target(question, analysis)
         node["output"] = {"format": fmt if toc_target is None else "toc_full"}
+        wide = broad.decide(question, analysis) if toc_target is None else None
+        if wide:
+            node["output"]["broad"] = {"topic": wide.topic, "action": wide.action}
+            if wide.action == "group":
+                groups = await broad.group_books(wide.topic, analysis.level)
+                if broad.branch_count(groups) < 2:      # 나눠도 답이 달라지지 않음 → 평소처럼
+                    groups = []
+                else:
+                    fmt = node["output"]["format"] = BOOK_GROUPS_FORMAT
 
     if intent == "out_of_scope":
         with trace.node("server"):
@@ -131,6 +153,11 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int],
         fmt = "toc_full"
         titles = {toc_target: name}
         scores = {toc_target: 1.0}
+        res = None
+    elif groups:
+        with trace.node("server"):
+            envelope = server_blocks.book_groups(wide.topic, broad.TOPICS[wide.topic]["need"], groups, intent)
+        titles = {b["book_list_id"]: b["title"] for g in groups for b in g.books}
         res = None
     else:
         stage("search")
@@ -154,6 +181,8 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int],
                 envelope = server_blocks.no_results(intent, analysis.keywords[0] if analysis.keywords else "")
         else:
             stage("compose")
+            if wide and wide.action == "answer":
+                res.notices.append(await broad.answer_notice(wide.topic))
             with trace.node("compose", "answer") as node:
                 out = await compose(question, analysis, res, intent, history, on_text)
                 node["output"] = {"retried": out.retried, "fallback": out.fallback, "errors": out.errors}
@@ -175,9 +204,9 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int],
         }
         scores = {c["book_list_id"]: c.get("score", 0.0) for c in (res.candidates if res else [])}
 
-    ids = _collect_ids(envelope["blocks"])[:RECOMMENDATION_LIMIT]
+    ids = _recommended_ids(envelope["blocks"])
     recommendations = [
-        {"book_list_id": i, "score": float(scores.get(i, 1.0 if fmt == "book_table" else 0.0)), "rank": n}
+        {"book_list_id": i, "score": float(scores.get(i, 1.0 if fmt in ("book_table", BOOK_GROUPS_FORMAT) else 0.0)), "rank": n}
         for n, i in enumerate(ids, 1)
     ]
     t_end = time.perf_counter()

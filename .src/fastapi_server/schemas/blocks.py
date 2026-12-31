@@ -73,6 +73,21 @@ class BookTableBlock(BaseModel):
     more_url: OptText(200) = None   # 예전 저장본 호환 (/?q=키워드)
 
 
+class BookGroup(BaseModel):
+    label: Text(40)
+    total: int = 0                                  # 제목이 같은 분권은 1종으로 셈
+    rows: Annotated[list[TableRow], _cap(5), Field(min_length=1)]
+    more_ids: Annotated[list[int], _cap(300)] = []
+
+
+class BookGroupsBlock(BaseModel):
+    """넓은 질문의 갈래별 도서 묶음 — 서버가 직접 생성 (chains/broad.py)."""
+    type: Literal["book_groups"] = "book_groups"
+    topic: Text(40) = ""
+    axis: Text(40) = ""
+    groups: Annotated[list[BookGroup], _cap(20), Field(min_length=1)]
+
+
 class LadderStep(BaseModel):
     level: Literal[LEVELS]
     tip: Text(120) = ""
@@ -212,7 +227,7 @@ class TocFullBlock(BaseModel):
 
 Block = Annotated[
     Union[
-        TextBlock, BookCardsBlock, BookTableBlock, LevelLadderBlock, RoadmapBlock,
+        TextBlock, BookCardsBlock, BookTableBlock, BookGroupsBlock, LevelLadderBlock, RoadmapBlock,
         CertKitBlock, BookDetailBlock, TocMatchBlock, ComparisonBlock, ClarifyBlock,
         NoticeBlock, FollowupsBlock, TocFullBlock,
     ],

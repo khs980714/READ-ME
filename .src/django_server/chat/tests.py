@@ -106,6 +106,21 @@ class ChatApiTest(TestCase):
         self.assertEqual(url.path, "/")
         self.assertEqual(parse_qs(url.query)["q"], ["D-090, D-021~D-023"])   # 챗봇 순서 · 연속 코드는 범위로
 
+    def test_book_groups_get_link_per_group_and_hide_empty(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        from .envelope import enrich_envelope
+        env = {"schema_version": "rf-1", "intent": "keyword_search", "format": "book_groups", "blocks": [
+            {"type": "book_groups", "topic": "백엔드", "axis": "사용 언어", "groups": [
+                {"label": "Java", "total": 7, "rows": [{"book_list_id": self.bl1.pk}], "more_ids": [self.bl1.pk]},
+                {"label": "Python", "total": 1, "rows": [{"book_list_id": self.bl2.pk}], "more_ids": []},
+                {"label": "Go", "total": 1, "rows": [{"book_list_id": 99999}], "more_ids": []}]}]}     # 사라진 책
+        java, python = enrich_envelope(env)["blocks"][0]["groups"]
+        self.assertEqual(parse_qs(urlsplit(java["more_url"]).query)["q"], ["D-021~D-023"])     # 그 묶음의 책만
+        self.assertNotIn("more_ids", java)
+        self.assertEqual(java["rows"][0]["book"]["code_label"], "D-021~D-023")
+        self.assertNotIn("more_url", python)
+
     @mock.patch("config.model_server.httpx.post")
     def test_usage_accumulates_per_day_and_survives_session_delete(self, post):
         resp = self._ok(self.bl1.pk)

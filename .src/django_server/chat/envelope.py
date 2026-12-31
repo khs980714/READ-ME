@@ -59,12 +59,19 @@ def enrich_envelope(envelope: dict, books: dict[int, dict] | None = None) -> dic
 
 
 def _more_link(block):
-    """book_table의 more_ids → "도서 목록에서 더 보기" 링크 (/?q=D-021~D-023, D-090).
+    """book_table·book_groups 묶음의 more_ids → "도서 목록에서 더 보기" 링크 (/?q=D-021~D-023, D-090).
 
     도서 목록 검색창에 도서 코드가 채워진 채 그 코드들로 조회됩니다 (books.views.book_list).
     """
-    if not (isinstance(block, dict) and block.get("type") == "book_table"):
+    if not isinstance(block, dict):
         return block
+    if block.get("type") == "book_groups":      # 비활성 도서가 빠져 빈 묶음은 숨김
+        groups = [g for g in block.get("groups") or [] if isinstance(g, dict) and g.get("rows")]
+        return {**block, "groups": [_with_more_url(g) for g in groups]}
+    return _with_more_url(block) if block.get("type") == "book_table" else block
+
+
+def _with_more_url(block: dict) -> dict:
     ids = [i for i in block.get("more_ids") or [] if isinstance(i, int)]
     if ids:
         query = book_list_codes_query(ids)

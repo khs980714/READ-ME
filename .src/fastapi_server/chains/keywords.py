@@ -8,6 +8,7 @@ DB를 읽지 못하면 아래 _GROUPS(초기값과 같은 내장 표)를 씁니�
 질문 정규화(normalize_question)도 여기에 둡니다.
 """
 
+import functools
 import logging
 import re
 import threading
@@ -90,26 +91,53 @@ def expand_terms(terms: list[str], max_terms: int = 10) -> list[str]:
     return out[:max_terms]
 
 
-def mentions(text: str, term: str, known: Collection[str] | None = None) -> bool:
-    """text에 term이 낱말로 들어 있는가 (자바 ≠ 자바스크립트, C ≠ C++·CSS). 동의어로 넓히지는 않음.
+def known_terms() -> Collection[str]:
+    """동의어 표에 있는 모든 낱말 (소문자)."""
+    return _index().keys()
+
+
+def _longer_tails(w: str, known: Collection[str]) -> list[str]:
+    """w로 시작하는 더 긴 낱말의 나머지 ("자바" → ["스크립트"]).
+
+    "데이터 분석"처럼 띄어 쓴 표기도 표에 있으면 두 낱말을 붙여 쓴 것일 뿐이므로 뺌 ("데이터"가 있는 것으로 봄).
+    """
+    return [k[len(w):] for k in known
+            if len(k) > len(w) and k.startswith(w) and k[len(w)] != " " and f"{w} {k[len(w):]}" not in known]
+
+
+@functools.lru_cache(maxsize=4096)
+def _index_tails(w: str, loaded_at: float) -> list[str]:
+    """동의어 표를 다시 읽을 때(loaded_at)까지 재사용 — 갈래 나누기는 책 × 사전만큼 비교함."""
+    return _longer_tails(w, _cache["index"])
+
+
+def find_mention(text: str, term: str, known: Collection[str] | None = None) -> int:
+    """text에서 term이 낱말로 처음 나오는 위치. 없으면 -1 (자바 ≠ 자바스크립트, C ≠ C++·CSS).
 
     known: 동의어 표에 있는 모든 낱말(소문자). 한글은 이 표에 있는 더 긴 낱말의 앞부분이면 다른 낱말로 봄.
     """
-    known = _index() if known is None else known
     t, w = text.lower(), term.lower().strip()
-    if not w:
-        return False
+    if not w or (w not in t):
+        return -1
     if w.isascii():     # C ≠ C++·C#·CSS, Go ≠ GoF·MongoDB, Java ≠ JavaScript
-        return re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z]|\+\+|#)", t) is not None
-    # "데이터 분석"처럼 띄어 쓴 표기도 표에 있으면 두 낱말을 붙여 쓴 것일 뿐이므로 "데이터"가 있는 것으로 봄
-    tails = [k[len(w):] for k in known
-             if len(k) > len(w) and k.startswith(w) and k[len(w)] != " " and f"{w} {k[len(w):]}" not in known]
+        m = re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z]|\+\+|#)", t)
+        return m.start() if m else -1
+    if known is None:
+        _index()
+        tails = _index_tails(w, _cache["at"])
+    else:
+        tails = _longer_tails(w, known)
     for m in re.finditer(re.escape(w), t):
         if len(w) == 1 and m.start() and "가" <= t[m.start() - 1] <= "힣":     # 뷰 ≠ 인터뷰
             continue
         if not any(t[m.end():].lstrip().startswith(x) for x in tails):         # 자바 ≠ 자바스크립트·자바 스크립트
-            return True
-    return False
+            return m.start()
+    return -1
+
+
+def mentions(text: str, term: str, known: Collection[str] | None = None) -> bool:
+    """text에 term이 낱말로 들어 있는가. 동의어로 넓히지는 않음."""
+    return find_mention(text, term, known) >= 0
 
 
 # 제목 줄임말 (book_detail · compare 의 제목 매칭용)

@@ -1,0 +1,163 @@
+{
+ "order": ["코딩 테스트", "자격증", "백엔드", "프론트엔드", "모바일 앱", "웹 개발", "AI", "데이터", "인프라·클라우드", "취업 준비", "개발 전반"],
+ "generic_words": ["책", "도서", "서적", "추천", "목록", "리스트", "조회", "보여줘", "있어", "있나요", "알려줘", "골라줘", "해줘", "해주세요", "부탁해", "좋은", "괜찮은", "재밌는", "재미있는", "유익한", "아무", "하나만", "읽을 만한", "볼 만한", "만한", "읽으면", "읽을까", "읽지", "뭐", "뭘", "거", "좀", "요"],
+ "tech_terms": ["SQL", "C#", "C언어", "PHP", "R", "UX", "UI", "OpenCV", "챗봇", "자료구조", "러스트", "HTML", "CSS", "해킹", "운영체제"],
+ "topics": {
+  "코딩 테스트": {
+   "need": "사용 언어",
+   "recommend": "group",
+   "terms": ["코딩 테스트", "코딩테스트", "코테", "코딩 시험", "알고리즘 테스트", "알고리즘 시험", "코딩시험", "백준", "프로그래머스", "알고리즘 문제"],
+   "books_must_have_term": true,
+   "branches": [
+    {"value": "Java", "label": "Java", "weak": ["Java", "자바"]},
+    {"value": "Python", "label": "Python", "weak": ["Python", "파이썬"]},
+    {"value": "C++", "label": "C++", "weak": ["C++", "씨쁠쁠"]}
+   ],
+   "followup": "{value} 코딩 테스트 책 추천"
+  },
+  "자격증": {
+   "need": "준비할 시험",
+   "recommend": "group",
+   "terms": ["자격증", "자격 시험", "수험서", "기사 시험", "기사 자격", "기사시험", "기출문제", "기출 문제", "문제집", "자격 준비", "국가공인", "국가기술자격"],
+   "skip_terms": ["코딩 테스트", "코딩테스트", "코테", "AWS 자격", "클라우드 자격", "보안 자격", "오라클 자격", "데이터 분석 자격", "데이터분석 자격", "빅데이터 자격", "리눅스 자격", "네트워크 자격"],
+   "branches_from": "exam_of",
+   "branches": [],
+   "followup": "{value} 책 추천"
+  },
+  "백엔드": {
+   "need": "사용 언어",
+   "recommend": "ask",
+   "terms": ["백엔드", "백앤드", "벡엔드", "벡앤드", "backend", "back-end", "서버 개발", "서버개발", "서버 프로그래밍", "서버 쪽", "서버사이드", "서버 사이드", "API 서버", "서버 만들", "서버 만드", "서버를 만"],
+   "skip_terms": ["면접", "CS", "네트워크", "배포", "MSA", "마이크로서비스", "아키텍처", "시스템 설계", "개요", "개념", "무슨 일", "하는 일", "데이터베이스", "DB", "SQL", "캐시", "보안", "디자인 패턴", "객체지향"],
+   "exclude_categories": ["인공지능·데이터", "자료구조·알고리즘", "자격증", "모바일 개발", "취업"],
+   "weak_exclude_terms": ["HTML", "CSS", "Vue", "React", "리액트", "유니티"],
+   "branches": [
+    {"value": "Java", "label": "Java · Spring", "strong": ["Spring Boot", "스프링 부트", "스프링부트", "Spring", "스프링", "JPA", "JSP", "서블릿", "MyBatis"], "weak": ["Java", "자바"]},
+    {"value": "Python", "label": "Python · Django", "strong": ["Django", "장고", "FastAPI", "패스트API", "Flask", "플라스크"], "weak": ["Python", "파이썬"]},
+    {"value": "JavaScript", "label": "JavaScript · Node.js", "strong": ["Node.js", "NodeJS", "Node", "노드", "Express", "NestJS"], "weak": ["JavaScript", "자바스크립트", "JS", "TypeScript", "타입스크립트"]},
+    {"value": "C++", "label": "C++", "strong": [], "weak": ["C++", "씨쁠쁠", "씨플플"]},
+    {"value": "C", "label": "C", "strong": [], "weak": ["C", "C언어", "씨언어"]},
+    {"value": "C#", "label": "C#", "strong": ["ASP.NET"], "weak": ["C#", "씨샵", "닷넷"]},
+    {"value": "PHP", "label": "PHP", "strong": ["Laravel", "라라벨"], "weak": ["PHP"]},
+    {"value": "Go", "label": "Go", "strong": [], "weak": ["Go", "Golang", "고랭", "고언어"]},
+    {"value": "Kotlin", "label": "Kotlin", "strong": [], "weak": ["Kotlin", "코틀린"]},
+    {"value": "Rust", "label": "Rust", "strong": [], "weak": ["Rust", "러스트"]}
+   ],
+   "followup": "{value} 백엔드 로드맵"
+  },
+  "프론트엔드": {
+   "need": "사용 기술",
+   "recommend": "answer",
+   "terms": ["프론트엔드", "프런트엔드", "프론트앤드", "프론트", "프런트", "frontend", "front-end", "웹 퍼블리싱", "퍼블리셔", "화면 개발"],
+   "skip_terms": ["면접"],
+   "branches": [
+    {"value": "기초", "label": "HTML·CSS·JavaScript 기초", "strong": ["HTML", "CSS", "웹 표준", "JavaScript", "자바스크립트"], "followup": "HTML·CSS 책 추천"},
+    {"value": "React", "label": "React", "strong": ["React", "리액트", "Next.js", "넥스트"]},
+    {"value": "Vue", "label": "Vue", "strong": ["Vue.js", "Vue", "뷰"]},
+    {"value": "TypeScript", "label": "TypeScript", "strong": ["TypeScript", "타입스크립트"]}
+   ],
+   "followup": "{value} 책 추천"
+  },
+  "모바일 앱": {
+   "need": "만들 앱의 종류",
+   "recommend": "group",
+   "terms": ["모바일", "앱 개발", "앱개발", "앱 만들", "앱을 만들", "앱을 만드", "앱 만드", "만든 앱", "앱 제작", "앱 출시", "앱 하나", "어플", "스마트폰 앱", "휴대폰 앱"],
+   "pass_terms": ["웹"],
+   "skip_terms": ["UX", "UI", "기획", "게임"],
+   "branches": [
+    {"value": "Android", "label": "Android", "strong": ["Android", "안드로이드", "Kotlin", "코틀린"]},
+    {"value": "iOS", "label": "iOS", "strong": ["iOS", "Swift", "스위프트", "아이폰"]},
+    {"value": "둘 다", "label": "둘 다 (크로스 플랫폼)", "strong": ["React Native", "리액트 네이티브", "Flutter", "플러터"], "followup": "리액트 네이티브 책 추천"}
+   ],
+   "followup": "{value} 앱 책 추천"
+  },
+  "웹 개발": {
+   "need": "만들고 싶은 부분",
+   "recommend": "ask",
+   "terms": ["웹", "웹개발", "웹서비스", "웹사이트", "웹페이지", "웹앱", "홈페이지", "사이트 만들", "사이트를 만", "사이트를 직접", "사이트 제작", "블로그 만들", "블로그를 만", "블로그 직접", "쇼핑몰 만들", "쇼핑몰을 만", "쇼핑몰 사이트", "쇼핑몰 개발"],
+   "pass_terms": ["아마존 웹 서비스", "AWS", "크롤링", "스크레이핑", "보안", "디자인", "풀스택", "소켓", "웹 서버", "웹서버", "웹툰", "웹소설", "글쓰기"],
+   "exclude_terms": ["아마존 웹 서비스", "크롤링"],
+   "branches": [
+    {"value": "화면", "label": "화면 (프론트엔드)", "topic": "프론트엔드", "followup": "프론트엔드 로드맵"},
+    {"value": "서버", "label": "서버 (백엔드)", "topic": "백엔드", "followup": "백엔드 로드맵"}
+   ],
+   "followup": "{value}"
+  },
+  "AI": {
+   "need": "배울 내용",
+   "recommend": "answer",
+   "terms": ["AI", "인공지능", "인공 지능", "에이아이"],
+   "skip_terms": ["TEST", "창업", "스타트업", "비즈니스", "상식", "교양", "트렌드", "품질"],
+   "exclude_categories": ["자격증"],
+   "branches": [
+    {"value": "머신러닝·딥러닝", "label": "머신러닝·딥러닝", "strong": ["머신러닝", "머신 러닝", "딥러닝", "딥 러닝", "기계학습", "신경망", "텐서플로", "TensorFlow", "파이토치", "PyTorch", "사이킷런"]},
+    {"value": "LLM·챗봇", "label": "LLM·챗봇 서비스", "strong": ["LLM", "챗봇", "GPT", "챗GPT", "ChatGPT", "생성형", "임베딩", "RAG", "랭체인", "LangChain", "자연어", "프롬프트"]},
+    {"value": "영상처리", "label": "영상처리", "strong": ["영상처리", "영상 처리", "이미지 처리", "OpenCV", "컴퓨터 비전"]},
+    {"value": "AI 코딩 도구", "label": "AI 코딩 도구", "strong": ["클로드", "Claude", "클로드 코드", "코파일럿", "바이브 코딩", "코딩 도구", "AI 드림팀"]}
+   ],
+   "followup": "{value} 책 추천"
+  },
+  "데이터": {
+   "need": "하고 싶은 일",
+   "recommend": "group",
+   "terms": ["데이터", "빅데이터", "빅 데이터"],
+   "skip_terms": ["데이터 통신", "데이터 구조", "개인정보", "보안", "임베딩"],
+   "exclude_terms": ["데이터 통신"],
+   "exclude_categories": ["자격증"],
+   "branches": [
+    {"value": "데이터 분석", "label": "데이터 분석", "strong": ["전처리", "시각화", "Pandas", "판다스", "R", "엑셀", "크롤링", "스크레이핑", "D3.js", "데이터 스토리", "통계", "사이언스", "사이언티스트", "데이터 과학"], "weak": ["분석", "분석가"]},
+    {"value": "DB·SQL", "label": "데이터베이스·SQL", "strong": ["데이터베이스", "DB", "DBA", "SQL", "MySQL", "오라클", "Oracle", "PostgreSQL", "MongoDB", "몽고DB", "NoSQL", "데이터 모델", "모델링", "빅쿼리", "BigQuery", "Redis", "레디스"], "followup": "SQL 로드맵"},
+    {"value": "빅데이터 처리", "label": "빅데이터 처리 (하둡·스파크)", "strong": ["하둡", "Hadoop", "스파크", "Spark", "카프카", "Kafka", "맵리듀스", "스칼라", "데이터 엔지니어", "데이터엔지니어", "파이프라인", "빅데이터 기술"], "followup": "하둡·스파크 로드맵"}
+   ],
+   "followup": "{value} 로드맵"
+  },
+  "인프라·클라우드": {
+   "need": "공부할 영역",
+   "recommend": "answer",
+   "terms": ["인프라", "클라우드", "DevOps", "데브옵스", "서버 운영", "서버 관리", "서버 구축"],
+   "skip_terms": ["자격증"],
+   "exclude_terms": ["머신러닝", "머신 러닝", "AI"],
+   "exclude_categories": ["자격증"],
+   "branches": [
+    {"value": "AWS", "label": "AWS", "strong": ["AWS", "아마존 웹 서비스"]},
+    {"value": "구글 클라우드", "label": "구글 클라우드", "strong": ["구글 클라우드", "GCP"]},
+    {"value": "Azure", "label": "Azure", "strong": ["Azure", "애저"]},
+    {"value": "도커·쿠버네티스", "label": "도커·쿠버네티스", "strong": ["Docker", "도커", "Kubernetes", "쿠버네티스", "k8s", "컨테이너"]},
+    {"value": "리눅스·서버", "label": "리눅스·서버", "strong": ["Linux", "리눅스", "서버/인프라"]},
+    {"value": "네트워크", "label": "네트워크", "strong": ["네트워크", "네트워킹", "시스코"]}
+   ],
+   "followup": "{value} 책 추천"
+  },
+  "취업 준비": {
+   "need": "준비할 것",
+   "recommend": "group",
+   "terms": ["취업 준비", "취업준비", "취준", "이직 준비", "취업 대비", "취업 책", "취업 관련"],
+   "pass_terms": ["자격증", "로드맵", "순서"],
+   "only_categories": ["취업"],
+   "always_terms": ["면접"],
+   "branches": [
+    {"value": "코딩 테스트", "label": "코딩 테스트", "topic": "코딩 테스트"},
+    {"value": "기술 면접", "label": "기술 면접·CS", "strong": ["면접", "CS", "컴퓨터 과학", "운영체제"]},
+    {"value": "자소서·채용", "label": "자소서·채용", "strong": ["자소서", "자기소개서", "이력서", "채용", "취업에 성공", "주니어 개발자"]}
+   ],
+   "followup": "{value} 책 추천"
+  },
+  "개발 전반": {
+   "need": "관심 분야",
+   "recommend": "ask",
+   "terms": ["개발 공부", "개발공부", "개발자", "코딩", "프로그래밍", "프로그래머", "개발을 배", "개발 배", "개발 시작", "개발 입문", "소프트웨어 개발", "SW 개발", "IT 업계", "IT 분야", "IT 쪽", "IT로", "개발쪽", "개발 쪽", "IT 관련", "소프트웨어 공부", "개발을 해", "개발을 하", "개발 일을"],
+   "bare_terms": ["개발 책", "개발 서적", "개발 도서", "IT 책", "IT 도서", "IT 서적", "소프트웨어 책"],
+   "skip_terms": ["면접", "기획", "PM", "PO", "프로덕트 매니저", "프로젝트 관리", "테스트", "시스템 설계", "아키텍처", "소프트웨어 공학", "협업", "포트폴리오", "시니어", "초급 개발자", "주니어", "신입", "풀스택", "취업 준비", "자소서", "임베디드", "게임", "비개발자", "개발팀", "보안", "IT 지식", "IT 상식", "코딩 도구", "바이브 코딩", "에세이", "이야기", "커뮤니케이션", "글쓰기", "블록체인", "개발 문화", "방법론", "일정"],
+   "only_if_no_other_topic": true,
+   "common_terms": ["비전공자", "개발자 되기", "코딩으로"],
+   "branches": [
+    {"value": "백엔드", "label": "백엔드", "topic": "백엔드"},
+    {"value": "프론트엔드", "label": "프론트엔드", "topic": "프론트엔드"},
+    {"value": "AI·데이터", "label": "AI·데이터", "topic": "AI", "followup": "AI 로드맵"},
+    {"value": "인프라·클라우드", "label": "인프라·클라우드", "topic": "인프라·클라우드", "followup": "인프라 로드맵"},
+    {"value": "모바일 앱", "label": "모바일 앱", "topic": "모바일 앱", "followup": "모바일 앱 책 추천"}
+   ],
+   "followup": "{value} 로드맵"
+  }
+ }
+}

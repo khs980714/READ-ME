@@ -39,6 +39,7 @@ Django: 봉투 저장(chat_messages.blocks, id만) → 도서 표시 값 채움(
 | `toc_lookup` | `toc_match` / `toc_full` | 작성기 / 서버 | 책을 지목하면 DB 목차에서 직접 찾음 (`chains/toc.py`) |
 | `compare` | `comparison` | 작성기 | |
 | `out_of_scope` | `notice` | 서버 | |
+| 넓은 질문 (`broad.decide`가 `group`) | `book_groups` | 서버 | "백엔드 책 있어?" → 갈래별 도서 묶음 (intent 값은 그대로) |
 | (애매함) | `clarify` | 작성기 | 되묻기 |
 | `specific_search`·`level_based` + `wants_order` | `roadmap` | 작성기 | "뭐부터·순서대로·로드맵" (되묻기 판단 다음, intent 값은 그대로) |
 
@@ -51,6 +52,15 @@ Django: 봉투 저장(chat_messages.blocks, id만) → 도서 표시 값 채움(
 - 같은 책의 여러 판은 최신판 위주로 정리 (`chains/editions.latest_editions`)
 - "그거 말고 다른 거"(재질문·불만 신호)면 직전 추천 id 제외
 - 수준별: 난이도 필터 후 부족하면 보완 / 자격증: 자격증 이름·시험 종류로 거름
+
+### 넓은 질문 (chains/broad.py)
+
+"백엔드", "AI"처럼 여러 갈래로 나뉘는 말만 있는 질문을 사전(`broad_topics.json`)으로 판단합니다.
+
+- `find_topic`: 넓은 말을 찾음. 갈래 말(스프링, 장고)·`skip_terms`·시험 이름이 있으면 구체적인 질문이므로 평소처럼 답함
+- `decide`: `ask`(되묻기) · `group`(갈래별로 나눠 보기) · `answer`(넓지만 바로 답). 목록 질문은 항상 `group`
+- `group_books`: 라운지 책을 갈래에 넣음. **제목만** 비교하고(부제는 잡음이 많음) 제목이 같은 분권은 1종으로 셈. 10분 캐시
+- `group`인데 책이 있는 갈래가 1개 이하면 나누지 않음. `answer`면 작성기에 한 갈래로 몰지 말라는 안내와 후속 질문 후보를 전달
 
 ## 4. 프롬프트
 
