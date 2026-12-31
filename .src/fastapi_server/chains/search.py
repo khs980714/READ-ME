@@ -8,16 +8,16 @@ import re
 from dataclasses import dataclass, field
 
 from chains import broad
+from chains.concepts import concept_terms
 from chains.editions import latest_editions, strip_edition, year_of
 from chains.keywords import expand_terms, mentions, title_token_groups
 from chains.ranking import core_terms
 from chains.retriever import (
     THRESHOLD_MAP,
-    extract_certification_name,
     extract_exam_type,
     exam_of,
     extract_search_keyword,
-    filter_by_certification,
+    filter_by_exam,
     filter_by_exam_type,
     is_certification_query,
 )
@@ -86,6 +86,9 @@ async def _with_context(scored: list[tuple[int, float]], limit: int, **ctx_kw) -
     return out
 
 
+RANK_ALL = 2000        # 전체 순위를 한 번에 가져올 때의 상한 (도서는 수백 종)
+
+
 def _query_text(question: str, a: QueryAnalysis) -> str:
     extra = " ".join(a.keywords + ([a.goal] if a.goal else []))
     return f"{question} {extra}".strip()
@@ -149,7 +152,7 @@ async def _relaxed(question: str, a: QueryAnalysis, difficulty: str | None, excl
     for t in terms:
         groups.append(await _vector(t, RELAXED_THRESHOLD, n, difficulty=difficulty))
     if not _merge(*groups, exclude=exclude):
-        found = await _title_books(expand_terms(a.keywords[:3])[:6])
+        found = await _title_books([*expand_terms(a.keywords[:3])[:6], *concept_terms(question)])
         if found:
             kept, _ = latest_editions([b for b in found if not difficulty or b.get("difficulty") == difficulty])
             groups.append([{"book_list_id": b["book_list_id"], "score": RELAXED_THRESHOLD} for b in kept[:n]])
@@ -296,10 +299,20 @@ async def _cert_category() -> SearchResult:
     return res
 
 
+async def _no_exam_books(exam: str, emb: list[float], exclude: set[int], limit: int) -> SearchResult:
+    """그 시험 책이 없을 때: 다른 시험 책으로 채우지 않고, 시험과 무관한 관련 도서만 안내와 함께."""
+    related = await _vector("", THRESHOLD_MAP["career_certification"], limit, embedding=emb)
+    related = [b for b in related if not exam_of(b["title"])]
+    return SearchResult(format="book_cards", candidates=await _with_context(_merge(related, exclude=exclude), 4), notices=[
+        f"라운지에 {exam} 수험서가 없습니다. 첫 text에서 그 사실을 먼저 알리고, 후보는 개념 공부에 도움이 되는 일반 도서로만 소개하세요. "
+        "다른 시험 책을 권하지 마세요."])
+
+
 async def _cert(question: str, a: QueryAnalysis, exclude: set[int], limit: int) -> SearchResult:
     th = THRESHOLD_MAP["career_certification"]
     text = _query_text(question, a)
-    if not exam_of(text):   # 특정 시험 없음 → 자격증 카테고리 목록 (항상 같은 결과)
+    exam = exam_of(text)
+    if not exam:            # 특정 시험 없음 → 자격증 카테고리 목록 (항상 같은 결과)
         res = await _cert_category()
         if res.table_ids:
             return res
@@ -308,9 +321,12 @@ async def _cert(question: str, a: QueryAnalysis, exclude: set[int], limit: int) 
     books = await _vector("", th, limit, category=category, is_cert=True, embedding=emb)
     if category and not books:
         books = await _vector("", th, limit, is_cert=True, embedding=emb)
-    cert_name = extract_certification_name(text)
-    if cert_name:
-        books = filter_by_certification(cert_name, books)
+    if exam:
+        books = filter_by_exam(exam, books)
+        if not books:       # 다른 시험 책만 상위에 온 것일 수 있어 전체에서 한 번 더 찾아본 뒤 없다고 판단
+            books = [b for b in await _vector("", -1.0, RANK_ALL, embedding=emb) if exam_of(b["title"]) == exam][:limit]
+        if not books:
+            return await _no_exam_books(exam, emb, exclude, limit)
     exam_type = a.exam_type or extract_exam_type(text)
     if exam_type:
         books = filter_by_exam_type(exam_type, books)

@@ -82,12 +82,13 @@ docker exec read-me-backend-1 python manage.py seed_synonyms
 - **로드맵 조건·검색**: `goal_oriented`이거나, `specific_search`·`level_based`인데 "뭐부터·순서대로·로드맵"을 물으면(`wants_order`, 분석기 + `query_analyzer._ORDER_RE` 보완) `roadmap`. 분석기가 만든 `stage_queries`(단계별 검색어)마다 따로 검색하고, 단계 주제어가 책 정보에 없는 책은 뺌 (`search._goal`·`_stage_books`)
 - **모델 선택**: 역할(`answer`·`analyzer`·`classifier`·`embedding`)마다 공급자·모델을 개발자 페이지(`/dev/`)에서 바꿈. DB `dev_settings` → 없으면 `.env`. 공급자는 FastAPI `providers.py`, 역할은 `model_config.ROLES`와 Django `devtools.models.Role`을 함께 수정
 - **전체 흐름 벤치마크**: `respond()`가 거친 노드(`analyze`→`route`→`search`→`compose`, 또는 `server`·`toc`에서 끝)를 `chains/trace.py`에 기록 → `POST /models/flow` → `dev_benchmark_runs`→`_results`→`_nodes`. 틀리면 처음 어긋난 노드를 오답으로 채점(`benchmark.judge_flow`). 되묻는 문항은 `expected`에 `reply`(보낼 답)·`after`(그 응답의 기대값)를 이어 적음. 노드·응답 양식을 추가하면 Django `benchmark.NODES`·`FORMATS`도 수정
-- **임베딩 벤치마크**: 정답이 모두 나오는 순위까지의 정답 비율(`cover`)을 `임베딩만`과 `규칙 적용`(`cover_rules`)으로 함께 저장. 순위 규칙은 FastAPI `chains/ranking.py` 하나를 서비스와 벤치마크(`POST /models/rank`)가 같이 씀
+- **임베딩 벤치마크**: 정답이 모두 나오는 순위까지의 정답 비율(`cover`)을 `임베딩만`과 `규칙 적용`(`cover_rules`)으로 함께 저장. 순위 규칙은 FastAPI `chains/ranking.py` + 개념 사전 `chains/concepts.py` (`POST /models/rank`). 검증용 문항에서 성능이 떨어져 서비스 검색에는 아직 쓰지 않음
 - **로컬 모델 켜고 끄기**: 임베딩으로 Local을 고른 동안만 `local_models`가 모델을 메모리에 올림. 저장 시·벤치마크 종료 시·`model_monitor`가 20초마다 `client.sync_local()` → FastAPI `PUT /models/local` → 로컬 서버 `PUT /models/selected`
 - **임베딩 호환**: 같은 벡터 공간(`providers._SPACES`)의 모델끼리만 화면에서 바꿀 수 있음. NIM `nemotron-3.5-embed-1b`와 로컬 `Nemotron-3-Embed-1B-BF16`은 같은 벡터를 만듦. 다른 모델은 차원 마이그레이션 + `reembed_books` + 임계값 조정 필요
 - **데이터 수집 파이프라인**: 외부 도서 사이트 스크래핑 → LLM 난이도 분류 → 임베딩 생성. Naver API 미사용.
 - **도메인 상수 기준**: 난이도·카테고리·intent는 FastAPI `constants.py`, Django `BookList.Difficulty` · DB `categories` 테이블 · `ChatMessage.QuestionType`. 바꿀 때 양쪽을 함께 수정 (FastAPI 시작 시 카테고리 불일치 경고). 프런트 JS는 하드코딩하지 말고 `json_script`(`difficulty-order`)로 받음.
 - **검색 동의어(한·영 표기)**: DB `search_synonyms` 한 곳 (도서 수정 화면·데이터 관리 화면에서 편집, 도서 추가·제목/소개 수정 시 AI가 자동 추출). Django `books/services/synonyms.py`, FastAPI `chains/keywords.py`는 1분 캐시로 읽고 DB 실패 시 내장 `_GROUPS` 사용. 초기 묶음은 `books/seed/synonyms.json`(`_GROUPS`와 함께 수정) → `manage.py seed_synonyms`(미리 보기, `--apply`로 저장). 제목 비교는 부분 일치가 아니라 `keywords.mentions`(낱말 단위)를 씀
+- **한 방향 개념 사전**: "좋은 코드" → "클린 코드"처럼 한쪽으로만 넓히는 말은 `chains/concepts.py`. 양방향이면 동의어, 사람마다 답이 다르면 되묻기 사전에 넣음. 더할 검색어가 제목에 있는 책이 있는지 확인할 것
 - **AI 챗봇 통계**: 질문마다 `chat_query_stats`에 분석값(유형·주제·카테고리·난이도·추천 도서)과 질문 당시 그룹(역할·교육과정·기수)만 저장 — 세션과 FK 없음, 채팅 삭제해도 남음. 화면: 통계 페이지 "AI 챗봇 통계" (기간·그룹 필터)
 - **수집 대상 사이트**: 도메인은 코드에 두지 않고 `.env` `BOOK_SCRAP_DOMAIN` (`books/services/book_scrap.py`)
 
