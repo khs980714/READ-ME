@@ -47,7 +47,7 @@ FLOW_ROLES = (Role.ANALYZER, Role.ANSWER, Role.EMBEDDING)
 NODES = {"analyze": "질문 분석", "route": "경로 선택", "search": "도서 검색", "toc": "목차 조회",
          "server": "서버 응답", "compose": "답변 작성"}
 # FastAPI formats/registry.py 의 응답 양식
-FORMATS = {"book_cards": "도서 추천", "book_table": "도서 목록", "level_ladder": "난이도별 추천", "roadmap": "로드맵",
+FORMATS = {"book_cards": "도서 추천", "book_table": "도서 목록", "book_groups": "갈래별 도서", "level_ladder": "난이도별 추천", "roadmap": "로드맵",
            "cert_kit": "자격증", "book_detail": "도서 상세", "comparison": "도서 비교", "toc_match": "목차 검색",
            "toc_full": "전체 목차", "clarify": "되묻기", "notice": "안내"}
 

@@ -38,6 +38,8 @@ INTENT_DEFAULT_FORMAT: dict[str, str] = {
 SERVER_FORMATS: dict[str, str] = {"keyword_search": "book_table", "out_of_scope": "notice"}
 # 특정 도서의 "목차 알려줘" → DB 목차를 그대로 보여주는 서버 양식 (search.full_toc_target에서 판별)
 TOC_FULL_FORMAT = "toc_full"
+# 넓은 질문을 갈래별 도서 묶음으로 보여주는 서버 양식 (chains/broad.py에서 판별)
+BOOK_GROUPS_FORMAT = "book_groups"
 
 # 되묻기로 전환할 수 있는 intent (특정 도서를 지목한 질문은 제외)
 _CLARIFIABLE = {"specific_search", "goal_oriented", "level_based"}

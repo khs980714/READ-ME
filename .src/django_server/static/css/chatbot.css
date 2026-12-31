@@ -484,6 +484,9 @@
 .cb-level-head { display: flex; align-items: center; gap: 8px; padding: 0 2px; flex-wrap: wrap; }
 .cb-level-tip { font-size: 0.84rem; color: var(--text-sub); line-height: 1.5; }
 
+/* 갈래별 묶음 (book_groups) */
+.cb-group-name { font-weight: 700; font-size: 0.92rem; }
+
 /* 자격증 */
 .cb-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin: -4px 0 6px; }
 .cb-tab {

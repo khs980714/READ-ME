@@ -263,6 +263,15 @@ _CATEGORY_BOOKS_SQL = f"""
 """
 
 
+@_in_thread
+def active_book_ids() -> list[int]:
+    """비치 중인 모든 도서의 book_list_id."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT bl.id FROM book_list bl WHERE {_ACTIVE_EXISTS} ORDER BY bl.id")
+            return [r[0] for r in cur.fetchall()]
+
+
 def fetch_synonym_groups() -> list[list[str]]:
     """검색 동의어 묶음 (Django가 관리하는 search_synonyms). 동기 함수 — chains/keywords.py가 TTL 캐시로 호출."""
     with get_conn() as conn:

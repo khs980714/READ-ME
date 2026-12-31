@@ -79,3 +79,18 @@ def book_table(keyword: str, ids: list[int], total: int, hidden_old: int = 0,
          "more_ids": (all_ids or ids)[:MORE_MAX_IDS] if total > 10 else []},
         {"type": "followups", "suggestions": followups or [f"{keyword} 입문 책 추천", f"{keyword} 로드맵", "다른 분야 책 있어?"]},
     ])
+
+
+GROUP_ROWS = 5
+
+
+def book_groups(topic: str, axis: str, groups: list, intent: str, rows: int = GROUP_ROWS, lead: str = "") -> dict:
+    """넓은 질문 → 갈래별 도서 묶음. groups: chains.broad.Group 목록 (빈 묶음 없음)."""
+    return envelope(intent, "book_groups", [
+        {"type": "text", "content": lead or f"라운지의 {topic} 도서를 {axis}별로 나눠 봤어요."},
+        {"type": "book_groups", "topic": topic, "axis": axis, "groups": [
+            {"label": g.label, "total": len(g.books), "rows": [{"book_list_id": b["book_list_id"]} for b in g.books[:rows]],
+             "more_ids": g.all_ids[:MORE_MAX_IDS] if len(g.all_ids) > rows else []}
+            for g in groups]},
+        {"type": "followups", "suggestions": [g.followup for g in groups if g.followup][:3] or DEFAULT_FOLLOWUPS},
+    ])

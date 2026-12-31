@@ -155,13 +155,16 @@ _EXAM_PATTERNS: list[tuple[str, re.Pattern]] = [(name, re.compile(p, re.IGNORECA
     ("빅데이터분석기사", r"빅데이터\s*분석\s*기사|빅분기"),
     ("ADsP", r"ADsP|데이터\s*분석\s*준전문가"),
     ("SQLD", r"SQLD|SQL\s*개발자|SQL\s*자격"),
-    ("AWS 자격증", r"AWS\s*(?:공인|SAA|솔루션)"),
+    ("AWS 자격증", r"AWS\s*(?:공인|SAA|솔루션|자격)"),
     ("리눅스마스터", r"리눅스\s*마스터"),
     ("컴퓨터활용능력", r"컴퓨터\s*활용|컴활"),
     ("AI 비즈니스 TEST", r"AI\s*비즈니스\s*TEST"),
     ("ITQ", r"\bITQ\b"),
     ("MOS", r"\bMOS\b"),
 ]]
+
+
+EXAM_NAMES = [name for name, _ in _EXAM_PATTERNS]
 
 
 def exam_of(text: str) -> str | None:
