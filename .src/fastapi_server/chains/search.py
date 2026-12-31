@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 
 from chains.editions import latest_editions, strip_edition, year_of
-from chains.keywords import expand_terms, title_token_groups
+from chains.keywords import expand_terms, mentions, title_token_groups
 from chains.retriever import (
     THRESHOLD_MAP,
     extract_certification_name,
@@ -91,21 +91,36 @@ def _query_text(question: str, a: QueryAnalysis) -> str:
 
 # ── intent별 전략 ─────────────────────────────────────────────
 
+def _mentions(book: dict, word: str, description: bool = True) -> bool:
+    """제목·부제·카테고리(·소개)에 word가 낱말로 있는가 (CSS ≠ CS, 자바스크립트 ≠ 자바)."""
+    hay = [book.get("title", ""), book.get("subtitle", ""), *book.get("categories", [])]
+    if description:
+        hay.append(book.get("description", ""))
+    return any(mentions(h, word) for h in hay)
+
+
+async def _title_books(terms: list[str], skip: set[int] = frozenset()) -> list[dict]:
+    """제목·부제·카테고리에 terms 중 하나가 낱말로 있는 책 (먼저 나온 낱말 → 난이도·최신순).
+
+    keyword_search(ILIKE)는 "자바"로 자바스크립트 책까지 넓게 가져오므로 낱말 단위로 한 번 더 거름.
+    """
+    ids: list[int] = []
+    for term in terms:
+        ids += [i for i in await keyword_search(term) if i not in ids and i not in skip]
+    ctx = await fetch_book_context(ids, desc_len=0)
+    return [ctx[i] for i in ids if i in ctx and any(_mentions(ctx[i], t, description=False) for t in terms)]
+
+
 async def _keyword_table(question: str, a: QueryAnalysis) -> SearchResult:
     keyword = a.keywords[0] if a.keywords else extract_search_keyword(question)
-    ids: list[int] = []
-    for term in expand_terms([keyword])[:4]:
-        for i in await keyword_search(term):
-            if i not in ids:
-                ids.append(i)
-    if not ids:
+    found = await _title_books(expand_terms([keyword])[:4])
+    if not found:
         # 제목·카테고리에 없으면 목차에서 찾아보고, 그래도 없으면 비슷한 책 추천 (문서 §8 "도커 컴포즈")
         res = await _toc(question, a.model_copy(update={"keywords": a.keywords or [keyword]}), set(),
                          FORMATS["toc_match"].candidates)
         res.notices.insert(0, f"제목·카테고리에 '{keyword}'가 들어간 도서는 없습니다.")
         return res
-    ctx = await fetch_book_context(ids, desc_len=0)
-    kept, dropped = latest_editions([ctx[i] for i in ids if i in ctx])
+    kept, dropped = latest_editions(found)
     ids = [b["book_list_id"] for b in kept]
     res = SearchResult(format="book_table", keyword=keyword, table_ids=ids[:KEYWORD_TABLE_LIMIT],
                        table_all_ids=ids, table_total=len(ids))
@@ -132,13 +147,9 @@ async def _relaxed(question: str, a: QueryAnalysis, difficulty: str | None, excl
     for t in terms:
         groups.append(await _vector(t, RELAXED_THRESHOLD, n, difficulty=difficulty))
     if not _merge(*groups, exclude=exclude):
-        ids: list[int] = []
-        for term in expand_terms(a.keywords[:3])[:6]:
-            ids += [i for i in await keyword_search(term) if i not in ids]
-        if ids:
-            ctx = await fetch_book_context(ids[: n * 3], desc_len=0)
-            kept, _ = latest_editions([ctx[i] for i in ids if i in ctx
-                                       if not difficulty or ctx[i].get("difficulty") == difficulty])
+        found = await _title_books(expand_terms(a.keywords[:3])[:6])
+        if found:
+            kept, _ = latest_editions([b for b in found if not difficulty or b.get("difficulty") == difficulty])
             groups.append([{"book_list_id": b["book_list_id"], "score": RELAXED_THRESHOLD} for b in kept[:n]])
     if not _merge(*groups, exclude=exclude) and a.domains:
         emb = await get_embeddings(_query_text(question, a), input_type="query")
@@ -211,15 +222,6 @@ def _core_terms(query: str) -> list[str]:
     return [w for w in re.split(r"[\s·/,()]+", query) if w and not _STAGE_GENERIC.match(w)]
 
 
-def _mentions(book: dict, word: str) -> bool:
-    """제목·부제·카테고리·소개에 word가 있는가. 짧은 영문(CS, Go, R)은 단어 단위로 (CSS ≠ CS)."""
-    hay = " ".join([book.get("title", ""), book.get("subtitle", ""), " ".join(book.get("categories", [])),
-                    book.get("description", "")])
-    if word.isascii() and len(word) <= 3:
-        return re.search(rf"(?<![A-Za-z]){re.escape(word)}(?![A-Za-z])", hay, re.IGNORECASE) is not None
-    return word.lower() in hay.lower()
-
-
 async def _stage_books(query: str, th: float, n: int, used: set[int]) -> list[dict]:
     """로드맵 한 단계의 도서.
 
@@ -233,11 +235,10 @@ async def _stage_books(query: str, th: float, n: int, used: set[int]) -> list[di
         return pool[:n]
     main = expand_terms(terms[:1])
     have = {b["book_list_id"] for b in pool}
-    extra: list[int] = []
-    for t in main[:4]:
-        extra += [i for i in await keyword_search(t) if i not in used and i not in have and i not in extra]
-    ctx = await fetch_book_context([b["book_list_id"] for b in pool] + extra[: n * 3], desc_len=400)
-    kept, _ = latest_editions([ctx[i] for i in extra if i in ctx])
+    extra = await _title_books(main[:4], used | have)
+    ctx = await fetch_book_context(list(have), desc_len=400)
+    kept, _ = latest_editions(extra)
+    ctx |= {b["book_list_id"]: b for b in kept}
     rows = [(b["book_list_id"], b["score"]) for b in pool] + [(b["book_list_id"], th) for b in kept]
     for words in (main, expand_terms(terms)):   # 대표 주제어 → 없으면 나머지 주제어
         picked = [(i, sc) for i, sc in rows if i in ctx and any(_mentions(ctx[i], w) for w in words)]

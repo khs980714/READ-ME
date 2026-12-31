@@ -41,6 +41,9 @@ docker exec read-me-backend-1 python manage.py test devtools --keepdb
 # 벤치마크 기본 문항·이전 측정 결과 넣기 (최초 1회)
 docker exec read-me-backend-1 python manage.py seed_benchmark
 
+# 검색 동의어 초기 묶음: 미리 보기 → 확인 후 --apply
+docker exec read-me-backend-1 python manage.py seed_synonyms
+
 # 도서 데이터 수집 (외부 도서 사이트 → LLM → 임베딩) — 관리자 웹 UI(/pipeline/) 또는 run_pipeline 커맨드로 실행
 ```
 
@@ -81,7 +84,7 @@ docker exec read-me-backend-1 python manage.py seed_benchmark
 - **임베딩 호환**: 같은 벡터 공간(`providers._SPACES`)의 모델끼리만 화면에서 바꿀 수 있음. NIM `nemotron-3.5-embed-1b`와 로컬 `Nemotron-3-Embed-1B-BF16`은 같은 벡터를 만듦. 다른 모델은 차원 마이그레이션 + `reembed_books` + 임계값 조정 필요
 - **데이터 수집 파이프라인**: 외부 도서 사이트 스크래핑 → LLM 난이도 분류 → 임베딩 생성. Naver API 미사용.
 - **도메인 상수 기준**: 난이도·카테고리·intent는 FastAPI `constants.py`, Django `BookList.Difficulty` · DB `categories` 테이블 · `ChatMessage.QuestionType`. 바꿀 때 양쪽을 함께 수정 (FastAPI 시작 시 카테고리 불일치 경고). 프런트 JS는 하드코딩하지 말고 `json_script`(`difficulty-order`)로 받음.
-- **검색 동의어(한·영 표기)**: DB `search_synonyms` 한 곳 (도서 수정 화면·데이터 관리 화면에서 편집, 도서 추가·제목/소개 수정 시 AI가 자동 추출). Django `books/services/synonyms.py`, FastAPI `chains/keywords.py`는 1분 캐시로 읽고 DB 실패 시 내장 `_GROUPS` 사용
+- **검색 동의어(한·영 표기)**: DB `search_synonyms` 한 곳 (도서 수정 화면·데이터 관리 화면에서 편집, 도서 추가·제목/소개 수정 시 AI가 자동 추출). Django `books/services/synonyms.py`, FastAPI `chains/keywords.py`는 1분 캐시로 읽고 DB 실패 시 내장 `_GROUPS` 사용. 초기 묶음은 `books/seed/synonyms.json`(`_GROUPS`와 함께 수정) → `manage.py seed_synonyms`(미리 보기, `--apply`로 저장). 제목 비교는 부분 일치가 아니라 `keywords.mentions`(낱말 단위)를 씀
 - **AI 챗봇 통계**: 질문마다 `chat_query_stats`에 분석값(유형·주제·카테고리·난이도·추천 도서)과 질문 당시 그룹(역할·교육과정·기수)만 저장 — 세션과 FK 없음, 채팅 삭제해도 남음. 화면: 통계 페이지 "AI 챗봇 통계" (기간·그룹 필터)
 - **수집 대상 사이트**: 도메인은 코드에 두지 않고 `.env` `BOOK_SCRAP_DOMAIN` (`books/services/book_scrap.py`)
 

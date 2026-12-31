@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from chains.composer import fallback_cards, sanitize  # noqa: E402
 from chains.editions import latest_editions, series_key  # noqa: E402
+from chains.keywords import mentions  # noqa: E402
 from chains.toc import match_toc, split_toc  # noqa: E402
 from formats.registry import pick_format  # noqa: E402
 from schemas.analysis import QueryAnalysis  # noqa: E402
@@ -237,6 +238,66 @@ class FormatTest(unittest.TestCase):
     def test_server_formats(self):
         self.assertEqual(pick_format(QueryAnalysis(intent="keyword_search")), "book_table")
         self.assertEqual(pick_format(QueryAnalysis(intent="out_of_scope")), "notice")
+
+
+class MentionsTest(unittest.TestCase):
+    """낱말 일치. 동의어가 늘면 결과가 달라질 수 있어, 묶음을 추가하기 전 표와 지금 내장 표 양쪽으로 확인."""
+
+    TITLES = [  # (제목, 낱말, 결과)
+        ("모던 자바스크립트 Deep Dive", "자바", False), ("모던 자바 스크립트", "자바", False),
+        ("이펙티브 자바 Effective Java 3/E", "자바", True), ("이펙티브 자바 Effective Java 3/E", "Java", True),
+        ("Do it! HTML+CSS", "C", False), ("C# 코딩의 기술", "C", False), ("C++ 프로그래밍", "C", False),
+        ("혼자 공부하는 C언어", "C", True), ("C/C++ 입문", "C", True),
+        ("Do it! HTML+CSS+자바스크립트 웹 표준의 정석", "HTML", True), ("Do it! HTML+CSS+자바스크립트 웹 표준의 정석", "CSS", True),
+        ("GoF의 디자인 패턴", "Go", False), ("NoSQL & mongoDB", "Go", False),
+        ("스프링 부트 핵심 가이드", "스프링", True), ("코딩 인터뷰 완전 분석", "뷰", False),
+    ]
+
+    def test_titles(self):
+        from chains.keywords import _GROUPS, _build_index
+        for name, known in (("이전", {"java", "자바", "javascript", "자바스크립트", "spring", "스프링", "스프링 부트", "뷰"}),
+                            ("지금", _build_index(_GROUPS))):
+            for title, word, want in self.TITLES:
+                with self.subTest(known=name, title=title, word=word):
+                    self.assertIs(mentions(title, word, known), want)
+
+    def test_joined_spelling_is_not_another_word(self):
+        """'데이터분석'이 동의어 표에 있어도 '데이터 분석' 책은 '데이터' 책."""
+        from chains.keywords import _GROUPS, _build_index
+        known = _build_index(_GROUPS)
+        for title, word in (("파이썬 데이터 분석", "데이터"), ("ADsP 데이터분석 준전문가", "데이터"), ("알고리즘 코딩 테스트", "코딩"),
+                            ("객체지향의 사실과 오해", "객체"), ("GoF의 디자인 패턴", "디자인")):
+            with self.subTest(title=title):
+                self.assertTrue(mentions(title, word, known))
+        self.assertFalse(mentions("아무 책", "", known))
+
+
+class TitleSearchTest(unittest.TestCase):
+    """ILIKE가 넓게 가져온 책을 낱말 단위로 거르는지."""
+
+    BOOKS = {1: "자바의 정석", 2: "모던 자바스크립트 Deep Dive", 3: "이펙티브 자바"}
+
+    def _patch(self, found):
+        from chains import search
+
+        async def keyword(term):
+            return found if term == "자바" else []
+
+        async def context(ids, **kw):
+            return {i: {"book_list_id": i, "title": self.BOOKS[i], "subtitle": "", "edition": "", "difficulty": "초급",
+                        "publication_year": 2024, "description": "자바 개발자를 위한 책", "categories": [], "copies": 1} for i in ids}
+
+        async def vector(*a, **kw):
+            return []
+        return mock.patch.multiple(search, keyword_search=keyword, fetch_book_context=context, _vector=vector)
+
+    def test_keyword_table_and_relaxed(self):
+        from chains import search
+        a = QueryAnalysis(intent="keyword_search", keywords=["Java"])
+        with self._patch([1, 2, 3]):
+            self.assertEqual(asyncio.run(search._keyword_table("자바 책 있어?", a)).table_ids, [1, 3])
+            self.assertEqual([b["book_list_id"] for b in asyncio.run(search._relaxed("q", a, None, set(), 5))], [1, 3])
+            self.assertEqual([b["book_list_id"] for b in asyncio.run(search._stage_books("자바 입문", 0.3, 5, set()))], [1, 3])
 
 
 class GoalSearchTest(unittest.TestCase):
