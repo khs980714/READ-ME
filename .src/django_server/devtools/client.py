@@ -48,16 +48,21 @@ def check(targets: list[dict] | None = None) -> list[dict]:
 _sync_failed = False
 
 
-def sync_local(force: bool = False) -> None:
-    """로컬 모델 서버를 지금 선택에 맞춤 (Local 임베딩을 골랐으면 올리고, 아니면 내림). 실패해도 다음 주기에 다시 시도."""
+def sync_local(force: bool = False) -> bool:
+    """로컬 모델 서버를 지금 선택에 맞춤 (Local 임베딩을 골랐으면 올리고, 아니면 내림). 실패해도 다음 주기에 다시 시도.
+
+    True면 FastAPI와 로컬 모델 서버가 모두 응답한 것 (monitor_models가 서버 준비 여부로 씀).
+    """
     global _sync_failed
     try:
         _call("PUT", "local", {"force": force}, 15)
         _sync_failed = False
+        return True
     except ModelApiError as exc:
         if not _sync_failed:        # 서버가 꺼져 있는 동안 같은 로그가 쌓이지 않게 처음 한 번만
             logger.warning("로컬 모델 맞추기 실패: %s", exc)
         _sync_failed = True
+        return False
 
 
 def embed(provider: str, model: str, texts: list[str], input_type: str) -> tuple[list[list[float]], int]:

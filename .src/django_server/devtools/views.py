@@ -97,7 +97,8 @@ def api_settings(request):
             client.sync_local(force=True)       # 확인하느라 올린 모델을 내리고 원래 선택으로
         return _error(f"응답하지 않는 모델이라 저장하지 않았습니다 ({result['error_code']}): {result['error_message']}", 409)
     conf.save(conf.model_key(role), {"provider": provider, "model": model}, request.admin_user)
-    health.record([result], ModelHealth.Trigger.MANUAL)     # 서버 상태에 바꾼 모델이 바로 보이게
+    # 서버 상태에 바꾼 모델이 바로 보이게. 고장 난 모델을 바꿔서 해결했으면 복구 알림도 보냄
+    health.record_and_notify([result], ModelHealth.Trigger.MANUAL)
     if role == Role.EMBEDDING:
         client.sync_local(force=True)
     return JsonResponse({"role": role, "provider": provider, "model": model, "latency_ms": result["latency_ms"]})

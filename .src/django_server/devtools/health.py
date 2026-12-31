@@ -3,6 +3,7 @@
 자동 점검(manage.py monitor_models --loop, compose model_monitor): 마지막 질문(또는 마지막 점검) 이후
 한국 시간 0~8시는 60분, 그 외는 30분이 지나면 지금 쓰는 모델을 모두 점검합니다.
 성공한 질문은 모델이 정상이라는 뜻이므로 그때부터 다시 셉니다 (실패한 질문은 통계에 남지 않아 미루지 않음).
+이상이 있는 동안에는 복구를 빨리 알리도록 질문과 관계없이 5분마다 점검합니다.
 """
 
 import logging
@@ -25,6 +26,7 @@ KST = ZoneInfo("Asia/Seoul")
 NIGHT_END_HOUR = 8
 NIGHT_INTERVAL = timedelta(hours=1)
 DAY_INTERVAL = timedelta(minutes=30)
+BROKEN_INTERVAL = timedelta(minutes=5)
 KEEP_DAYS = 30
 
 
@@ -43,6 +45,8 @@ def next_check_at(now: datetime | None = None) -> datetime:
     last_check = ModelHealth.objects.order_by("-checked_at").values_list("checked_at", flat=True).first()
     if last_check is None:
         return now      # 한 번도 점검하지 않았으면 바로
+    if any(not h.ok for h in latest().values()):
+        return last_check + BROKEN_INTERVAL
     return max(filter(None, (last_check, last_question_at()))) + interval_at(now)
 
 
@@ -77,12 +81,17 @@ def record(results: list[dict], trigger: str) -> list[ModelHealth]:
     ) for r in results])
 
 
-def run_check(trigger: str = ModelHealth.Trigger.AUTO) -> list[ModelHealth]:
+def record_and_notify(results: list[dict], trigger: str) -> list[ModelHealth]:
+    """저장하고, 직전 상태에서 고장·복구로 바뀐 것이 있으면 알림."""
     before = latest()
-    now = timezone.now()
-    rows = record(_probe_all(), trigger)
-    ModelHealth.objects.filter(checked_at__lt=now - timedelta(days=KEEP_DAYS)).delete()
+    rows = record(results, trigger)
     notify(before, rows)
+    return rows
+
+
+def run_check(trigger: str = ModelHealth.Trigger.AUTO) -> list[ModelHealth]:
+    rows = record_and_notify(_probe_all(), trigger)
+    ModelHealth.objects.filter(checked_at__lt=timezone.now() - timedelta(days=KEEP_DAYS)).delete()
     return rows
 
 

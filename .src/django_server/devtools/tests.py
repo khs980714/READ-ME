@@ -54,6 +54,38 @@ class HealthScheduleTest(TestCase):
         ChatQueryStat.objects.filter(pk=stat.pk).update(created_at=now - timedelta(minutes=10))
         self.assertEqual(health.next_check_at(now), now + timedelta(minutes=20))    # 방금 질문이 성공했으면 미룸
 
+    def test_rechecks_soon_while_broken(self):
+        now = datetime(2026, 12, 30, 14, 0, tzinfo=KST)
+        ModelHealth.objects.create(role="answer", ok=False, checked_at=now)
+        ChatQueryStat.objects.create(date=now.date())      # 질문이 성공해도 미루지 않음
+        self.assertEqual(health.next_check_at(now), now + timedelta(minutes=5))
+
+    def _loop(self, synced: list[bool], clock: list[int]) -> int:
+        """sync_local 결과와 그때의 시각(초)을 차례로 넣고 돌렸을 때 점검한 횟수."""
+        class Stop(BaseException):
+            pass
+        cmd = "devtools.management.commands.monitor_models"
+        now = [0]
+
+        def sync():
+            if not synced:
+                raise Stop
+            now[0] = clock.pop(0)
+            return synced.pop(0)
+
+        with mock.patch.object(health, "run_check", return_value=[]) as run, \
+             mock.patch(f"{cmd}.close_old_connections"), mock.patch.object(client, "sync_local", side_effect=sync), \
+             mock.patch(f"{cmd}.time") as time:
+            time.monotonic.side_effect = lambda: now[0]
+            with self.assertRaises(Stop):
+                call_command("monitor_models", "--loop")
+        return run.call_count
+
+    def test_loop_waits_for_model_server_to_start(self):
+        self.assertEqual(self._loop([False, False], [0, 20]), 0)            # 켜지는 중에는 점검하지 않음
+        self.assertEqual(self._loop([False, False, True], [0, 20, 40]), 1)  # 켜지면 바로 점검
+        self.assertEqual(self._loop([False, False], [0, 180]), 1)           # 계속 꺼져 있으면 고장으로 점검
+        self.assertEqual(self._loop([False, True, False], [0, 20, 200]), 1)  # 다시 꺼지면 처음부터 기다림
 
     def test_loop_checks_immediately_on_first_run(self):
         class Stop(BaseException):
@@ -94,6 +126,14 @@ class HealthAlertTest(TestCase):
     def test_model_server_down_marks_every_role(self):
         self.run_check(client.ModelApiError("CONNECTION", "연결 실패"))
         self.assertEqual({r: h.ok for r, h in health.latest().items()}, dict.fromkeys(Role.values, False))
+        _, post = self.run_check([result(r) for r in Role.values])
+        self.assertIn("복구", post.call_args.kwargs["json"]["content"])     # 서버가 살아나면 복구 알림
+
+    def test_alerts_recovery_when_model_is_replaced(self):
+        self.run_check([result("answer", ok=False)], [result("answer", ok=False)])
+        with mock.patch.object(health.httpx, "post") as post:
+            health.record_and_notify([result("answer")], ModelHealth.Trigger.MANUAL)
+        self.assertIn("복구", post.call_args.kwargs["json"]["content"])
 
 
 class BenchmarkTest(TestCase):
