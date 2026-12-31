@@ -149,6 +149,32 @@ class BenchmarkTest(TestCase):
     def _embed(self, provider, model, texts, input_type):
         return [[2.0, 0.0] if "파이썬" in t else [0.0, 3.0] for t in texts], 7
 
+    def setUp(self):        # 순위 규칙은 FastAPI가 적용 → 기본은 순위를 그대로 돌려줌
+        p = mock.patch.object(client, "rank", side_effect=lambda q, kw, vector: [i for i, _ in vector])
+        self.rank = p.start()
+        self.addCleanup(p.stop)
+
+    def test_coverage_counts_until_last_answer(self):
+        ranked = list(range(1, 60))
+        relevant = set(range(1, 30)) | {34}         # 30종이 34위까지
+        self.assertEqual(benchmark.coverage(ranked, relevant), {"found": 30, "until": 34, "ratio": 0.8824})
+        out = benchmark._ranking_output(ranked, relevant, {i: 1 - i / 100 for i in ranked}, {i: f"책{i}" for i in ranked})
+        self.assertEqual((out["threshold"], out["mixed_total"], [m["rank"] for m in out["mixed"]]), (0.66, 4, [30, 31, 32, 33]))
+        self.assertEqual(benchmark.coverage([1, 2], set()), {"found": 0, "until": 0, "ratio": 0.0})
+
+    def test_embedding_run_compares_vector_and_rules(self):
+        BenchmarkCase.objects.create(role="embedding", input="자바 책", expected={"book_codes": ["D-001", "D-404"], "keywords": ["파이썬"]})
+        self.rank.side_effect = lambda q, kw, vector: [i for i, _ in reversed(vector)]
+        run = BenchmarkRun.objects.create(role="embedding", provider="local", model="m")
+        with mock.patch.object(client, "embed", side_effect=self._embed):
+            benchmark.execute(run)
+        run.refresh_from_db()
+        self.assertEqual(self.rank.call_args.args[1], ["파이썬"])
+        self.assertEqual((run.metrics["cover"], run.metrics["cover_rules"]), (0.5, 1.0))
+        out = run.results.get().output
+        self.assertEqual((out["vector"]["until"], out["rules"]["until"], out["skipped"]), (2, 1, 1))
+        self.assertEqual(out["vector"]["mixed"][0]["title"], "자바")
+
     def test_embedding_run_and_vector_cache(self):
         BenchmarkCase.objects.create(role="embedding", input="파이썬 책", expected={"book_codes": ["D-001"]})
         BenchmarkCase.objects.create(role="embedding", input="지워진 책", expected={"book_codes": ["D-999"]})
@@ -260,6 +286,42 @@ class BenchmarkTest(TestCase):
         first.refresh_from_db()
         self.assertEqual((first.case, first.input), (None, "q1"))
 
+    def _two_turns(self, after_summary, after_format="level_ladder"):
+        ask = self.flow(nodes={"analyze": {"intent": "goal_oriented"}, "route": {"format": "clarify"}},
+                        format="clarify", intent="goal_oriented", pending={"topic": "백엔드"})
+        ask["nodes"] = ask["nodes"][:2] + [{**ask["nodes"][3], "node": "server"}]
+        answer = self.flow(summary=after_summary, format=after_format, nodes={"compose": {"books": [{"book_list_id": self.b.pk}]}})
+        answer["nodes"].insert(0, {"node": "resolve", "provider": "", "model": "", "output": {"result": "answer"}, "next": "analyze", "ms": 1, "error": ""})
+        return [ask, answer]
+
+    def test_flow_with_reply(self):
+        after = {"format": "level_ladder", "excludes": ["스프링"]}
+        case = BenchmarkCase.objects.create(role="flow", input="q", expected={"format": "clarify", "reply": "파이썬이요", "after": after})
+        def execute(replies):
+            run = BenchmarkRun.objects.create(role="flow", model="조합")
+            with mock.patch.object(client, "flow", side_effect=replies) as flow:
+                benchmark.execute(run)
+            return run.results.get(), flow
+        r, flow = execute(self._two_turns("파이썬 책"))
+        self.assertEqual((r.ok, r.ms, [t["input"] for t in r.output["turns"]]), (True, 42, ["q", "파이썬이요"]))
+        self.assertEqual(flow.call_args_list[1].args[0::2], ("파이썬이요", {"topic": "백엔드"}))
+        self.assertEqual([(n.node, n.output.get("turn")) for n in r.nodes.all()][2:5], [("server", None), ("resolve", 2), ("analyze", 2)])
+        # 두 번째 응답에 없어야 할 말이 있으면 그 노드가 틀림 (요약에 없어도 도서 제목까지 확인)
+        r, _ = execute(self._two_turns("스프링 책"))
+        self.assertEqual((r.ok, [n.node for n in r.nodes.filter(ok=False)]), (False, ["compose"]))
+        case.expected["after"]["excludes"] = ["자바"]
+        case.save()
+        self.assertFalse(execute(self._two_turns("책"))[0].ok)
+        # 되묻지 않으면 다음 답을 보내지 못해 실패
+        r, flow = execute([self.flow()])
+        self.assertEqual((r.ok, flow.call_count), (False, 1))
+
+    def test_judge_flow_without_analyze(self):
+        """'모르겠어요'는 다시 분석하지 않음 → 유형은 답 확인 노드로 채점."""
+        data = self.flow(intent="goal_oriented", format="book_groups", nodes={"route": {"format": "book_groups"}})
+        data["nodes"] = [{**data["nodes"][0], "node": "resolve"}, data["nodes"][1], {**data["nodes"][3], "node": "server"}]
+        self.assertEqual(benchmark.judge_flow({"intent": "goal_oriented", "format": "book_groups"}, data, {}), {"resolve": True, "route": True})
+
     def test_single_question_is_not_graded_or_compared(self):
         run = BenchmarkRun.objects.create(role="flow", model="조합", question="아무 질문")
         with mock.patch.object(client, "flow", return_value=self.flow()):
@@ -295,6 +357,18 @@ class BenchmarkTest(TestCase):
         for role, raw in (("embedding", "D-777"), ("analyzer", "x"), ("classifier", ""), ("answer", " , ")):
             with self.assertRaises(benchmark.InvalidCase):
                 benchmark.clean_expected(role, raw)
+
+    def test_clean_expected_keeps_turns(self):
+        raw = {"format": "clarify", "excludes": "a, b", "reply": " 백엔드 ", "after": {
+            "format": "clarify", "reply": "파이썬", "after": {"format": "book_cards", "intent": ""}}}
+        self.assertEqual(benchmark.clean_expected("flow", raw), {"format": "clarify", "excludes": ["a", "b"], "reply": "백엔드", "after": {
+            "format": "clarify", "reply": "파이썬", "after": {"format": "book_cards"}}})
+        too_deep = {"format": "clarify", "reply": "x", "after": raw}
+        for bad in (too_deep, {"format": "roadmap", "reply": "x"}, {"format": "clarify", "reply": "x"}):
+            with self.assertRaises(benchmark.InvalidCase):
+                benchmark.clean_expected("flow", bad)
+        self.assertEqual(benchmark.clean_expected("embedding", {"book_codes": "D-001", "keywords": "파이썬, 웹", "holdout": True}),
+                         {"book_codes": ["D-001"], "keywords": ["파이썬", "웹"], "holdout": True})
 
     def test_interrupted_runs_are_closed(self):
         run = BenchmarkRun.objects.create(role="answer", provider="groq", model="m", status="running")

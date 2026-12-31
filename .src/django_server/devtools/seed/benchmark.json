@@ -40,8 +40,17 @@
    "role": "flow",
    "input": "백엔드 개발자로 취업하고 싶어",
    "expected": {
-    "format": "roadmap",
-    "intent": "goal_oriented"
+    "intent": "goal_oriented",
+    "format": "clarify",
+    "reply": "파이썬이요",
+    "after": {
+     "intent": "goal_oriented",
+     "format": "roadmap",
+     "excludes": [
+      "스프링",
+      "자바"
+     ]
+    }
    },
    "note": ""
   },
@@ -111,6 +120,254 @@
    "note": ""
   },
   {
+   "role": "flow",
+   "input": "백엔드 개발자가 되고 싶은데 어떤 책부터 읽어야 해?",
+   "expected": {
+    "intent": "goal_oriented",
+    "format": "clarify",
+    "reply": "Java · Spring",
+    "after": {
+     "intent": "goal_oriented",
+     "format": "roadmap",
+     "excludes": [
+      "장고"
+     ]
+    }
+   },
+   "note": "되묻기: 버튼으로 답"
+  },
+  {
+   "role": "flow",
+   "input": "백엔드 책 추천해줘",
+   "expected": {
+    "format": "clarify",
+    "reply": "아직 모르겠어요",
+    "after": {
+     "format": "book_groups"
+    }
+   },
+   "note": "되묻기: 못 정함"
+  },
+  {
+   "role": "flow",
+   "input": "서버 개발자로 취업하고 싶어",
+   "expected": {
+    "intent": "goal_oriented",
+    "format": "clarify",
+    "reply": "SQLD 책 추천해줘",
+    "after": {
+     "intent": "career_certification",
+     "format": "cert_kit",
+     "contains": [
+      "SQLD"
+     ],
+     "excludes": [
+      "백엔드"
+     ]
+    }
+   },
+   "note": "되묻기 뒤 새 질문"
+  },
+  {
+   "role": "flow",
+   "input": "파이썬으로 백엔드 개발자가 되고 싶어",
+   "expected": {
+    "intent": "goal_oriented",
+    "format": "roadmap",
+    "excludes": [
+     "스프링"
+    ]
+   },
+   "note": "언어가 이미 있어 되묻지 않음"
+  },
+  {
+   "role": "flow",
+   "input": "개발 공부 시작하려는데 책 추천해줘",
+   "expected": {
+    "format": "clarify",
+    "reply": "백엔드",
+    "after": {
+     "format": "clarify",
+     "reply": "파이썬",
+     "after": {
+      "format": "book_cards",
+      "excludes": [
+       "스프링"
+      ]
+     }
+    }
+   },
+   "note": "두 번 되묻기"
+  },
+  {
+   "role": "flow",
+   "input": "코딩 테스트 책 추천해줘",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 추천"
+  },
+  {
+   "role": "flow",
+   "input": "자격증 책 추천해줘",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 추천"
+  },
+  {
+   "role": "flow",
+   "input": "모바일 앱 책 추천해줘",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 추천"
+  },
+  {
+   "role": "flow",
+   "input": "데이터 책 추천해줘",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 추천"
+  },
+  {
+   "role": "flow",
+   "input": "취업 준비 책 추천해줘",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 추천"
+  },
+  {
+   "role": "flow",
+   "input": "프론트엔드 책 추천해줘",
+   "expected": {
+    "format": "book_cards"
+   },
+   "note": "넓은 말: 추천"
+  },
+  {
+   "role": "flow",
+   "input": "AI 책 추천해줘",
+   "expected": {
+    "format": "book_cards"
+   },
+   "note": "넓은 말: 추천"
+  },
+  {
+   "role": "flow",
+   "input": "인프라 책 추천해줘",
+   "expected": {
+    "format": "book_cards"
+   },
+   "note": "넓은 말: 추천"
+  },
+  {
+   "role": "flow",
+   "input": "웹 개발 책 추천해줘",
+   "expected": {
+    "format": "clarify"
+   },
+   "note": "넓은 말: 추천"
+  },
+  {
+   "role": "flow",
+   "input": "책 추천해줘",
+   "expected": {
+    "format": "clarify"
+   },
+   "note": "넓은 말: 추천"
+  },
+  {
+   "role": "flow",
+   "input": "코딩 테스트 책 있어?",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 목록"
+  },
+  {
+   "role": "flow",
+   "input": "자격증 책 있어?",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 목록"
+  },
+  {
+   "role": "flow",
+   "input": "백엔드 책 있어?",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 목록"
+  },
+  {
+   "role": "flow",
+   "input": "프론트엔드 책 있어?",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 목록"
+  },
+  {
+   "role": "flow",
+   "input": "모바일 앱 책 있어?",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 목록"
+  },
+  {
+   "role": "flow",
+   "input": "웹 개발 책 있어?",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 목록"
+  },
+  {
+   "role": "flow",
+   "input": "AI 책 있어?",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 목록"
+  },
+  {
+   "role": "flow",
+   "input": "데이터 책 있어?",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 목록"
+  },
+  {
+   "role": "flow",
+   "input": "인프라 책 있어?",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 목록"
+  },
+  {
+   "role": "flow",
+   "input": "취업 준비 책 있어?",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 목록"
+  },
+  {
+   "role": "flow",
+   "input": "개발 책 있어?",
+   "expected": {
+    "format": "book_groups"
+   },
+   "note": "넓은 말: 목록"
+  },
+  {
    "role": "embedding",
    "input": "프로그래밍 처음인데 파이썬 기초부터 배울 수 있는 책",
    "expected": {
@@ -121,6 +378,9 @@
      "D-019",
      "D-186",
      "D-174"
+    ],
+    "keywords": [
+     "Python"
     ]
    },
    "note": "입문 추천"
@@ -131,6 +391,9 @@
    "expected": {
     "book_codes": [
      "D-001"
+    ],
+    "keywords": [
+     "Java"
     ]
    },
    "note": "입문 추천"
@@ -151,6 +414,10 @@
      "D-230",
      "D-232",
      "D-250"
+    ],
+    "keywords": [
+     "Spring Boot",
+     "백엔드"
     ]
    },
    "note": "기술 추천"
@@ -165,7 +432,12 @@
      "D-226",
      "D-227",
      "D-327"
-    ]
+    ],
+    "keywords": [
+     "React",
+     "프론트엔드"
+    ],
+    "holdout": true
    },
    "note": "기술 추천"
   },
@@ -176,6 +448,9 @@
     "book_codes": [
      "D-210",
      "D-237"
+    ],
+    "keywords": [
+     "Vue.js"
     ]
    },
    "note": "기술 추천"
@@ -190,6 +465,9 @@
      "D-024",
      "D-226",
      "D-159"
+    ],
+    "keywords": [
+     "JavaScript"
     ]
    },
    "note": "기술 추천"
@@ -207,6 +485,9 @@
      "D-308",
      "D-157",
      "D-306"
+    ],
+    "keywords": [
+     "딥러닝"
     ]
    },
    "note": "기술 추천"
@@ -224,7 +505,11 @@
      "D-010",
      "D-137",
      "D-186"
-    ]
+    ],
+    "keywords": [
+     "머신러닝"
+    ],
+    "holdout": true
    },
    "note": "입문 추천"
   },
@@ -238,6 +523,9 @@
      "D-223",
      "D-307",
      "D-308"
+    ],
+    "keywords": [
+     "LLM"
     ]
    },
    "note": "기술 추천"
@@ -250,6 +538,10 @@
      "D-223",
      "D-220",
      "D-336"
+    ],
+    "keywords": [
+     "ChatGPT",
+     "API"
     ]
    },
    "note": "기술 추천"
@@ -264,6 +556,10 @@
      "D-331",
      "D-343",
      "D-336"
+    ],
+    "keywords": [
+     "Claude Code",
+     "AI 코딩 도구"
     ]
    },
    "note": "기술 추천"
@@ -276,7 +572,13 @@
      "D-185",
      "D-085",
      "D-017"
-    ]
+    ],
+    "keywords": [
+     "Docker",
+     "Kubernetes",
+     "컨테이너"
+    ],
+    "holdout": true
    },
    "note": "한영 혼용"
   },
@@ -292,6 +594,10 @@
      "D-126",
      "D-143",
      "D-203"
+    ],
+    "keywords": [
+     "AWS",
+     "인프라"
     ]
    },
    "note": "기술 추천"
@@ -303,6 +609,10 @@
     "book_codes": [
      "D-040",
      "D-041"
+    ],
+    "keywords": [
+     "AWS",
+     "솔루션스 아키텍트"
     ]
    },
    "note": "자격증"
@@ -323,6 +633,10 @@
      "D-284",
      "D-258",
      "D-259"
+    ],
+    "keywords": [
+     "정보처리기사",
+     "필기"
     ]
    },
    "note": "자격증"
@@ -338,7 +652,12 @@
      "D-257",
      "D-258",
      "D-259"
-    ]
+    ],
+    "keywords": [
+     "정보처리기사",
+     "실기"
+    ],
+    "holdout": true
    },
    "note": "자격증·줄임말"
   },
@@ -350,6 +669,9 @@
      "D-120",
      "D-289",
      "D-298"
+    ],
+    "keywords": [
+     "SQLD"
     ]
    },
    "note": "자격증"
@@ -367,6 +689,10 @@
      "D-240",
      "D-161",
      "D-155"
+    ],
+    "keywords": [
+     "코딩 테스트",
+     "알고리즘"
     ]
    },
    "note": "취업·줄임말"
@@ -380,7 +706,12 @@
      "D-251",
      "D-207",
      "D-198"
-    ]
+    ],
+    "keywords": [
+     "기술 면접",
+     "CS"
+    ],
+    "holdout": true
    },
    "note": "취업"
   },
@@ -394,7 +725,11 @@
      "D-212",
      "D-076",
      "D-211"
-    ]
+    ],
+    "keywords": [
+     "SQL"
+    ],
+    "holdout": true
    },
    "note": "입문 추천"
   },
@@ -405,6 +740,9 @@
     "book_codes": [
      "D-093",
      "D-094"
+    ],
+    "keywords": [
+     "MySQL"
     ]
    },
    "note": "기술 추천"
@@ -424,6 +762,10 @@
      "D-175",
      "D-180",
      "D-056"
+    ],
+    "keywords": [
+     "Hadoop",
+     "Spark"
     ]
    },
    "note": "기술 추천"
@@ -438,7 +780,11 @@
      "D-253",
      "D-271",
      "D-083"
-    ]
+    ],
+    "keywords": [
+     "네트워크"
+    ],
+    "holdout": true
    },
    "note": "입문 추천"
   },
@@ -453,6 +799,10 @@
      "D-163",
      "D-184",
      "D-254"
+    ],
+    "keywords": [
+     "좋은 코드",
+     "리팩토링"
     ]
    },
    "note": "개념 질문"
@@ -466,6 +816,10 @@
      "D-272",
      "D-262",
      "D-268"
+    ],
+    "keywords": [
+     "객체지향",
+     "디자인 패턴"
     ]
    },
    "note": "개념 질문"
@@ -478,6 +832,10 @@
      "D-198",
      "D-267",
      "D-309"
+    ],
+    "keywords": [
+     "시스템 설계",
+     "면접"
     ]
    },
    "note": "취업"
@@ -493,6 +851,11 @@
      "D-168",
      "D-238",
      "D-250"
+    ],
+    "keywords": [
+     "비전공자",
+     "개발자",
+     "취업"
     ]
    },
    "note": "진로"
@@ -505,6 +868,10 @@
      "D-341",
      "D-342",
      "D-305"
+    ],
+    "keywords": [
+     "서비스 기획",
+     "PM"
     ]
    },
    "note": "진로"
@@ -517,7 +884,13 @@
      "D-142",
      "D-189",
      "D-158"
-    ]
+    ],
+    "keywords": [
+     "OpenCV",
+     "컴퓨터 비전",
+     "영상처리"
+    ],
+    "holdout": true
    },
    "note": "한영 혼용"
   },
@@ -529,6 +902,10 @@
      "D-130",
      "D-146",
      "D-181"
+    ],
+    "keywords": [
+     "Unity",
+     "게임"
     ]
    },
    "note": "기술 추천"
@@ -539,6 +916,10 @@
    "expected": {
     "book_codes": [
      "D-200"
+    ],
+    "keywords": [
+     "Kotlin",
+     "Android"
     ]
    },
    "note": "영어 질문"
@@ -550,6 +931,9 @@
     "book_codes": [
      "D-015",
      "D-166"
+    ],
+    "keywords": [
+     "Linux"
     ]
    },
    "note": "한영 혼용"
@@ -563,6 +947,10 @@
      "D-190",
      "D-199",
      "D-076"
+    ],
+    "keywords": [
+     "데이터베이스",
+     "모델링"
     ]
    },
    "note": "개념 질문"
@@ -575,6 +963,9 @@
      "D-318",
      "D-321",
      "D-324"
+    ],
+    "keywords": [
+     "빅데이터분석기사"
     ]
    },
    "note": "자격증"
@@ -586,7 +977,11 @@
     "book_codes": [
      "D-233",
      "D-310"
-    ]
+    ],
+    "keywords": [
+     "ADsP"
+    ],
+    "holdout": true
    },
    "note": "자격증"
   },
@@ -598,7 +993,12 @@
      "D-216",
      "D-078",
      "D-133"
-    ]
+    ],
+    "keywords": [
+     "애자일",
+     "스크럼"
+    ],
+    "holdout": true
    },
    "note": "개념 질문"
   },
@@ -608,6 +1008,9 @@
    "expected": {
     "book_codes": [
      "D-266"
+    ],
+    "keywords": [
+     "Kafka"
     ]
    },
    "note": "기술 추천"
@@ -619,6 +1022,10 @@
     "book_codes": [
      "D-173",
      "D-201"
+    ],
+    "keywords": [
+     "MongoDB",
+     "NoSQL"
     ]
    },
    "note": "한영 혼용"
@@ -630,6 +1037,10 @@
     "book_codes": [
      "D-021",
      "D-149"
+    ],
+    "keywords": [
+     "Django",
+     "Python"
     ]
    },
    "note": "기술 추천"
@@ -641,6 +1052,9 @@
     "book_codes": [
      "D-024",
      "D-226"
+    ],
+    "keywords": [
+     "TypeScript"
     ]
    },
    "note": "기술 추천"

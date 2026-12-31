@@ -14,7 +14,7 @@ from chains.search import SearchResult, book_toc, book_toc_target, gather_candid
 from chains.toc import match_toc, toc_tree
 from chains.trace import Trace, error_text
 from chains import broad, clarify, server_blocks
-from chains.keywords import mentions, normalize_question
+from chains.keywords import expand_terms, mentions, normalize_question
 from formats.registry import BOOK_GROUPS_FORMAT, FORMATS, pick_format
 from schemas.analysis import PendingClarify
 import usage
@@ -115,7 +115,7 @@ async def _values_without_books(resolved: clarify.Resolution, candidates: list[d
     out = []
     for v in resolved.values:
         value = known.get(v.split("/")[0])
-        if value not in have if value else not any(mentions(c["title"], v) for c in candidates):
+        if value not in have if value else not any(mentions(c["title"], w) for c in candidates for w in expand_terms([v])):
             out.append(v)
     return out
 

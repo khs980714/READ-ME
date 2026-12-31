@@ -1,10 +1,13 @@
 """질문 분석기 출력 스키마 (docs/chatbot-design.md §5-1)."""
 
+import logging
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from constants import CATEGORIES, INTENTS, LEVELS
+
+logger = logging.getLogger(__name__)
 
 # Literal[tuple]은 Literal[*항목]과 같습니다 — 값 목록은 constants.py 한 곳에서만 관리
 Intent = Literal[INTENTS]
@@ -122,3 +125,12 @@ class PendingClarify(BaseModel):
     question: str = Field(min_length=1, max_length=2500)
     options: list[str] = Field(default_factory=list, max_length=6)
     analysis: QueryAnalysis
+
+
+def parse_pending(value) -> PendingClarify | None:
+    """저장된 값이 깨져 있어도 대화가 계속되게 없는 것으로 처리."""
+    try:
+        return PendingClarify.model_validate(value) if value else None
+    except ValidationError:
+        logger.warning("되묻기 정보(pending)를 읽을 수 없어 무시")
+        return None

@@ -10,6 +10,7 @@ import statistics
 import threading
 from array import array
 from collections import defaultdict
+from collections.abc import Iterator
 from operator import mul
 
 from django.db import close_old_connections, transaction
@@ -24,7 +25,8 @@ from .models import Area, BenchmarkCase, BenchmarkNode, BenchmarkResult, Benchma
 logger = logging.getLogger(__name__)
 
 EMBED_BATCH = 4
-TOP_N = 10
+MIXED_MAX = 50      # 정답 사이에 섞여 나온 책을 기록하는 최대 수
+TURNS_MAX = 3       # 전체 흐름 문항 하나의 최대 대화 수 (질문 + 되묻기 답 2번)
 
 # 비교표 열: (metrics 키, 표시 이름, 형식). 첫 번째가 순위 기준
 METRICS = {
@@ -33,6 +35,7 @@ METRICS = {
                 ("analyze_ms", "분석 시간", "ms"), ("search_ms", "검색 시간", "ms"), ("compose_ms", "작성 시간", "ms"),
                 ("errors", "오류", "int")],
     Role.EMBEDDING: [("p5", "P@5", "pct"), ("hit1", "Top-1", "pct"), ("r10", "R@10", "pct"), ("mrr", "MRR", "num"),
+                     ("cover", "정답 밀집도", "pct"), ("cover_rules", "밀집도(규칙 적용)", "pct"),
                      ("query_ms", "질문 1건", "ms"), ("query_p90_ms", "질문 p90", "ms"), ("book_ms", "도서 1권", "ms"),
                      ("dim", "차원", "int")],
     Role.ANALYZER: [("accuracy", "정답률", "pct"), ("ms", "1건 중앙값", "ms"), ("p90_ms", "p90", "ms"), ("errors", "오류", "int")],
@@ -71,8 +74,11 @@ def _book_codes(raw) -> list[str]:
     return codes
 
 
-def clean_expected(role: str, raw) -> dict:
-    """화면 입력(문자열·목록, 전체 흐름은 dict) → expected 저장 형식. 잘못되면 InvalidCase."""
+def clean_expected(role: str, raw, turn: int = 1) -> dict:
+    """화면 입력(문자열·목록, 전체 흐름은 dict) → expected 저장 형식. 잘못되면 InvalidCase.
+
+    전체 흐름은 되묻기에 보낼 답(reply)과 그 응답의 기대값(after)을 이어 적을 수 있음.
+    """
     if role == Area.FLOW:
         raw = raw if isinstance(raw, dict) else {}
         if raw.get("format") not in FORMATS:
@@ -86,12 +92,27 @@ def clean_expected(role: str, raw) -> dict:
             out["book_codes"] = codes
         if words := _words(raw.get("contains")):
             out["contains"] = words[:20]
+        if words := _words(raw.get("excludes")):
+            out["excludes"] = words[:20]
+        if reply := str(raw.get("reply") or "").strip():
+            if turn >= TURNS_MAX:
+                raise InvalidCase(f"이어지는 답은 {TURNS_MAX - 1}번까지 넣을 수 있습니다.")
+            if out["format"] != "clarify":
+                raise InvalidCase("이어지는 답은 응답 양식이 되묻기일 때만 넣을 수 있습니다.")
+            out["reply"] = reply[:500]
+            out["after"] = clean_expected(role, raw.get("after"), turn + 1)
         return out
     if role == Role.EMBEDDING:
-        codes = _book_codes(raw)
+        raw = raw if isinstance(raw, dict) else {"book_codes": raw}
+        codes = _book_codes(raw.get("book_codes"))
         if not codes:
             raise InvalidCase("정답 도서를 하나 이상 선택하세요.")
-        return {"book_codes": codes}
+        out = {"book_codes": codes}
+        if words := _words(raw.get("keywords")):
+            out["keywords"] = words[:6]
+        if raw.get("holdout"):
+            out["holdout"] = True
+        return out
     if role == Role.ANALYZER:
         if raw not in ChatMessage.QuestionType.values:
             raise InvalidCase("질문 유형을 선택하세요.")
@@ -155,6 +176,23 @@ def score_ranking(ranked: list[int], relevant: set[int]) -> dict:
     }
 
 
+def coverage(ranked: list[int], relevant: set[int]) -> dict:
+    """정답이 모두 나오는 순위까지 봤을 때 그중 정답의 비율 (정답 30종이 34위까지 → 30/34). 임계값은 쓰지 않음."""
+    until = max((n for n, i in enumerate(ranked, 1) if i in relevant), default=0)
+    found = sum(i in relevant for i in ranked)
+    return {"found": found, "until": until, "ratio": round(found / until, 4) if until else 0.0}
+
+
+def _ranking_output(ranked: list[int], relevant: set[int], sims: dict[int, float], titles: dict[int, str]) -> dict:
+    """질문 하나의 순위 결과 (화면 표시용)."""
+    c = coverage(ranked, relevant)
+    row = lambda n, i: {"title": titles[i], "rank": n, "score": round(sims[i], 3)}      # noqa: E731
+    mixed = [row(n, i) for n, i in enumerate(ranked[:c["until"]], 1) if i not in relevant]
+    return {**c, "threshold": round(sims[ranked[c["until"] - 1]], 3), "p5": round(score_ranking(ranked, relevant)["p5"], 3),
+            "top": [{**row(n, i), "ok": i in relevant} for n, i in enumerate(ranked[:5], 1)],
+            "mixed": mixed[:MIXED_MAX], "mixed_total": len(mixed)}
+
+
 class Cancelled(Exception):
     """실행 중에 화면에서 기록을 지움 → 남은 문항을 돌리지 않고 멈춤."""
 
@@ -188,22 +226,23 @@ def _run_embedding(run: BenchmarkRun, cases: list[BenchmarkCase]) -> list[Benchm
     code_to_id = dict(Book.objects.filter(book_code__in=codes).values_list("book_code", "book_list_id"))
     scores, times, results = [], [], []
     for case in cases:
-        relevant = {code_to_id[c] for c in case.expected.get("book_codes", []) if code_to_id.get(c) in vectors}
+        wanted = {code_to_id.get(c, c) for c in case.expected.get("book_codes", [])}
+        relevant = {i for i in wanted if i in vectors}
+        skipped = len(wanted) - len(relevant)       # 지워졌거나, 소개가 없거나, 비활성이라 검색 대상이 아닌 정답
         run.progress += 1
         if not relevant:    # 정답 도서가 지워졌거나 소개가 없음 → 채점에서 제외
-            results.append(_result(case, output={"note": "정답 도서를 찾을 수 없어 제외"}))
+            results.append(_result(case, output={"note": "정답 도서를 찾을 수 없어 제외", "skipped": skipped}))
             continue
         found, ms = client.embed(run.provider, run.model, [case.input], "query")
         q = _normalize(found[0])
         sims = {pk: sum(map(mul, q, v)) for pk, v in vectors.items()}
-        ranked = sorted(sims, key=sims.get, reverse=True)[:TOP_N]
-        s = score_ranking(ranked, relevant)
+        ranked = sorted(sims, key=sims.get, reverse=True)
+        ruled = client.rank(case.input, case.expected.get("keywords", []), [(i, sims[i]) for i in ranked])
+        by_vector, by_rules = (_ranking_output(r, relevant, sims, titles) for r in (ranked, ruled))
+        s = {**score_ranking(ranked, relevant), "cover": by_vector["ratio"], "cover_rules": by_rules["ratio"]}
         scores.append(s)
         times.append(ms)
-        results.append(_result(case, ok=s["hit1"] == 1, ms=ms, output={
-            "p5": round(s["p5"], 3),
-            "top": [{"title": titles[i], "score": round(sims[i], 3), "ok": i in relevant} for i in ranked[:5]],
-        }))
+        results.append(_result(case, ok=s["hit1"] == 1, ms=ms, output={"vector": by_vector, "rules": by_rules, "skipped": skipped}))
         _save(run, "progress")
     if not scores:
         raise client.ModelApiError("NO_CASES", "채점할 수 있는 문항이 없습니다.")
@@ -223,6 +262,11 @@ def _previous_metric(run: BenchmarkRun, key: str):
 
 # ── LLM 평가 ──────────────────────────────────────────────────
 
+def _squash(text: str) -> str:
+    """띄어쓰기·대소문자 차이를 무시하고 비교하기 위한 형태."""
+    return "".join(text.lower().split())
+
+
 def judge(role: str, expected: dict, output: dict) -> tuple[bool, str]:
     """(통과 여부, 화면에 보일 실제 결과)."""
     if role == Role.ANALYZER:
@@ -230,8 +274,8 @@ def judge(role: str, expected: dict, output: dict) -> tuple[bool, str]:
     if role == Role.CLASSIFIER:
         return output.get("difficulty") == expected.get("difficulty"), str(output.get("difficulty", ""))
     summary = str(output.get("summary", ""))
-    text = "".join(summary.lower().split())     # 띄어쓰기·대소문자 차이는 무시
-    missing = [w for w in expected.get("contains", []) if "".join(w.lower().split()) not in text]
+    text = _squash(summary)
+    missing = [w for w in expected.get("contains", []) if _squash(w) not in text]
     actual = summary[:300]
     if output.get("fallback"):
         return False, f"[모델이 형식을 지키지 못해 기본 카드로 대체됨] {actual}"
@@ -263,16 +307,21 @@ def _run_llm(run: BenchmarkRun, cases: list[BenchmarkCase]) -> list[BenchmarkRes
 
 # ── 전체 흐름 평가 ────────────────────────────────────────────
 
-def judge_flow(expected: dict, data: dict, code_to_id: dict[str, int]) -> dict[str, bool]:
-    """노드별 채점 {노드: 통과 여부}. 기대값이 없거나 앞 노드가 틀려 따질 수 없는 노드는 빠짐."""
+def judge_flow(expected: dict, data: dict, code_to_id: dict[str, int], titles: str = "") -> dict[str, bool]:
+    """노드별 채점 {노드: 통과 여부}. 기대값이 없거나 앞 노드가 틀려 따질 수 없는 노드는 빠짐.
+
+    titles: 응답에 나온 도서 제목을 이은 글자 (excludes 확인용).
+    """
     nodes = {n["node"]: n for n in data["nodes"]}
     if not nodes:
         return {}
     last = data["nodes"][-1]
     out = {name: False for name, n in nodes.items() if n["error"]}
-    if "analyze" not in out and expected.get("intent"):
-        out["analyze"] = nodes["analyze"]["output"].get("intent") == expected["intent"]
-    if data["error"] or out.get("analyze") is False:
+    # 되묻기에 "모르겠어요"라고 답하면 다시 분석하지 않아 analyze가 없음 → 응답의 유형으로 답 확인 노드를 채점
+    head = "analyze" if "analyze" in nodes else data["nodes"][0]["node"]
+    if head not in out and expected.get("intent"):
+        out[head] = (nodes[head]["output"].get("intent") if head == "analyze" else data["intent"]) == expected["intent"]
+    if data["error"] or out.get(head) is False:
         return out
 
     # 양식은 경로 선택이 정하고, 검색 결과에 따라 도서 검색이 바꿀 수 있음 → 처음 어긋난 노드의 책임
@@ -289,46 +338,83 @@ def judge_flow(expected: dict, data: dict, code_to_id: dict[str, int]) -> dict[s
     if last["node"] == "compose" or expected.get("contains"):
         said = judge(Role.ANSWER, expected, {"summary": data["summary"], "fallback": last["output"].get("fallback")})[0]
         out[last["node"]] = out.get(last["node"], True) and said
+    if words := expected.get("excludes"):
+        text = _squash(data["summary"] + titles)
+        out[last["node"]] = out.get(last["node"], True) and not any(_squash(w) in text for w in words)
     return out
+
+
+def _flow_turns(text: str, models: dict, expected: dict) -> Iterator[tuple[str, dict, dict]]:
+    """문항 하나의 대화를 차례로 실행: (보낸 말, 응답, 그 응답의 기대값). 되묻지 않았으면 다음 답은 보내지 않음."""
+    pending = None
+    while True:
+        data = client.flow(text, models, pending)
+        yield text, data, expected
+        pending = data.get("pending")
+        if not expected.get("reply") or not pending:
+            return
+        text, expected = expected["reply"], expected.get("after", {})
+
+
+def _codes_in(expected: dict) -> set[str]:
+    return set(expected.get("book_codes", [])) | (_codes_in(expected["after"]) if expected.get("after") else set())
+
+
+def _turn_nodes(data: dict, checks: dict[str, bool], turn: int, seq: int) -> list[BenchmarkNode]:
+    """응답 하나의 노드 기록. 두 번째 대화부터는 output에 turn을 넣어 구분."""
+    mark = {"turn": turn} if turn > 1 else {}
+    return [BenchmarkNode(
+        seq=n_seq, node=n["node"], provider=n["provider"], model=n["model"], output={**n["output"], **mark}, next_node=n["next"],
+        ok=checks.get(n["node"]), ms=n["ms"], error=n["error"][:600]) for n_seq, n in enumerate(data["nodes"], seq + 1)]
 
 
 def _run_flow(run: BenchmarkRun, cases: list[BenchmarkCase]) -> list[BenchmarkResult]:
     items = [(None, run.question)] if run.question else [(c, c.input) for c in cases]
     run.total = len(items)
     _save(run, "total")
-    codes = {c for case, _ in items if case for c in case.expected.get("book_codes", [])}
+    codes = {c for case, _ in items if case for c in _codes_in(case.expected)}
     code_to_id = dict(Book.objects.filter(book_code__in=codes).values_list("book_code", "book_list_id"))
 
-    results, node_ms, node_ok, last_error = [], defaultdict(list), defaultdict(list), None
+    results, turn_ms, node_ms, node_ok, last_error = [], [], defaultdict(list), defaultdict(list), None
     for case, text in items:
         run.progress += 1
         base = {} if case else {"input": text}
+        turns, nodes, passed, wants_more = [], [], True, False
         try:
-            data = client.flow(text, run.role_models)
+            for said, data, expected in _flow_turns(text, run.role_models, case.expected if case else {}):
+                shown = [b["book_list_id"] for b in data["nodes"][-1]["output"].get("books", [])] if data["nodes"] else []
+                titles = " ".join(BookList.objects.filter(pk__in=shown).values_list("title", flat=True)) if expected.get("excludes") else ""
+                checks = judge_flow(expected, data, code_to_id, titles) if case else {}
+                passed = passed and not data["error"] and all(checks.values())
+                turns.append({"input": said, "ms": data["latency_ms"], "error": data["error"], **{k: data[k] for k in ("intent", "format", "summary")}})
+                nodes += _turn_nodes(data, checks, len(turns), len(nodes))
+                wants_more = bool(expected.get("reply"))      # True로 끝나면 되묻지 않아 다음 답을 보내지 못한 것
         except client.ModelApiError as exc:
             last_error = exc
-            results.append(_result(case, ok=False, error=str(exc)[:600], **base))
-            continue
-        checks = judge_flow(case.expected, data, code_to_id) if case else {}
-        result = _result(case, ms=data["latency_ms"], error=data["error"][:600], **base,
-                         ok=False if data["error"] else (all(checks.values()) if case else None),
-                         output={k: data[k] for k in ("intent", "format", "summary")})
-        result.new_nodes = [BenchmarkNode(
-            seq=seq, node=n["node"], provider=n["provider"], model=n["model"], output=n["output"], next_node=n["next"],
-            ok=checks.get(n["node"]), ms=n["ms"], error=n["error"][:600]) for seq, n in enumerate(data["nodes"], 1)]
+            if not turns:
+                results.append(_result(case, ok=False, error=str(exc)[:600], **base))
+                continue
+            passed, turns[-1]["error"] = False, str(exc)
+        last = turns[-1]
+        output = {k: last[k] for k in ("intent", "format", "summary")}
+        if len(turns) > 1:
+            output["turns"] = [{k: t[k] for k in ("input", "format", "summary")} for t in turns]
+        result = _result(case, ms=sum(t["ms"] for t in turns), error=last["error"][:600], **base,
+                         ok=(passed and not wants_more) if case else (False if last["error"] else None), output=output)
+        result.new_nodes = nodes
         results.append(result)
+        turn_ms += [t["ms"] for t in turns]
         for n in result.new_nodes:
             node_ms[n.node].append(n.ms)
             if n.ok is not None:
-                node_ok[n.node if n.node in ("analyze", "route", "search") else "answer"].append(n.ok)
+                node_ok["analyze" if n.node == "resolve" else n.node if n.node in ("analyze", "route", "search") else "answer"].append(n.ok)
         _save(run, "progress")
-    times = [r.ms for r in results if r.ms is not None]
-    if not times:
+    if not turn_ms:
         raise last_error
     _add_titles(results)
 
     median = lambda xs: round(statistics.median(xs)) if xs else None      # noqa: E731
-    run.metrics = {"ms": median(times), "cases": len(items), "errors": sum(bool(r.error) for r in results),
+    run.metrics = {"ms": median(turn_ms), "cases": len(items), "errors": sum(bool(r.error) for r in results),
                    **{f"{k}_ms": median(node_ms[k]) for k in ("analyze", "search", "compose")}}
     if not run.question:
         run.metrics["accuracy"] = round(sum(r.ok is True for r in results) / len(items), 4)

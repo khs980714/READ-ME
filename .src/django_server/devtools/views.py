@@ -159,7 +159,7 @@ def _run_json(r: BenchmarkRun) -> dict:
 
 
 def _case_json(c: BenchmarkCase) -> dict:
-    expected = c.expected if c.role == Area.FLOW else next(iter(c.expected.values()), "")
+    expected = c.expected if c.role in (Area.FLOW, Area.EMBEDDING) else next(iter(c.expected.values()), "")
     return {"id": c.pk, "input": c.input, "expected": expected, "note": c.note,
             "is_active": c.is_active}
 

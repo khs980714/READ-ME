@@ -35,7 +35,7 @@
       else if (k in node && typeof v !== "string") node[k] = v;
       else node.setAttribute(k, v);
     });
-    node.append(...children.flat().filter((c) => c != null && c !== ""));
+    node.append(...children.flat(2).filter((c) => c != null && c !== ""));
     return node;
   }
 
@@ -298,10 +298,11 @@
 
   /** 기대 결과 {키: 값} → 화면 글자 */
   function expectedLabel(expected) {
-    const show = { intent: intentName, format: formatName };
-    const name = { format: "양식", intent: "유형", book_codes: "도서", contains: "답변" };
+    const show = { intent: intentName, format: formatName, after: (v) => "(" + expectedLabel(v) + ")", holdout: () => "검증용" };
+    const name = { format: "양식", intent: "유형", book_codes: "도서", contains: "답변", excludes: "없어야 할 말", reply: "→ 답", after: "그다음" };
     const entries = Object.entries(expected);
-    return entries.map(([k, v]) => ("format" in expected ? name[k] + " " : "") + (show[k] ? show[k](v) : [].concat(v).join(", "))).join(" · ");
+    if (expected.keywords) name.keywords = "키워드";
+    return entries.map(([k, v]) => ("format" in expected || k === "keywords" ? name[k] + " " : "") + (show[k] ? show[k](v) : [].concat(v).join(", "))).join(" · ");
   }
 
   /** 노드가 낸 결과 → [이름, 값] 목록 */
@@ -312,6 +313,8 @@
       ["난이도", o.level || (o.level_range || []).join("~")], ["목표", o.goal], ["언급한 책", (o.mentioned_books || []).join(", ")],
       ["단계별 검색어", (o.stage_queries || []).join(" → ")], ["확신도", o.confidence],
     ] : [["양식", o.format && formatName(o.format)], ["안내", (o.notices || []).join(" ")], ["응답", o.summary]];
+    if (n.node === "resolve") facts.unshift(["판정", { answer: "답", unknown: "못 정함", new_question: "새 질문" }[o.result]], ["답", (o.values || []).join(", ")],
+      ["방법", { rule: "규칙", llm: "LLM", history: "앞 대화" }[o.by]], ["이어진 질문", o.question]);
     if (o.retried) facts.push(["재시도", (o.errors || []).join(" / ") || "1회"]);
     if (o.fallback) facts.push(["대체", "형식 오류로 기본 카드 사용"]);
     return facts.filter(([, v]) => v != null && v !== "");
@@ -320,12 +323,21 @@
   function nodeCard(n) {
     const books = n.output.books || [];
     return el("li", { class: "dv-node" + (n.ok === false || n.error ? " is-bad" : "") },
-      el("div", { class: "dv-node-head" }, el("strong", {}, config.nodes[n.node] || n.node), verdict(n.ok), el("span", { class: "dv-model-sub" }, [n.model, format(n.ms, "ms")].filter(Boolean).join(" · "))),
+      el("div", { class: "dv-node-head" }, el("strong", {}, (n.output.turn ? n.output.turn + "번째 대화 · " : "") + (config.nodes[n.node] || n.node)), verdict(n.ok), el("span", { class: "dv-model-sub" }, [n.model, format(n.ms, "ms")].filter(Boolean).join(" · "))),
       el("dl", {}, nodeFacts(n).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, String(v))])),
       books.length ? el("details", {}, el("summary", {}, "도서 " + books.length + "권"),
         el("ol", {}, books.map((b) => el("li", {}, (b.title || "도서 " + b.book_list_id) + (b.score == null ? "" : " (" + b.score.toFixed(3) + ")"))))) : null,
       n.error ? el("div", { class: "dv-error" }, n.error) : null,
       n.next ? el("div", { class: "dv-node-next" }, "→ " + (config.nodes[n.next] || n.next)) : null);
+  }
+
+  /** 임베딩 문항의 순위 결과 (임베딩만 / 규칙 적용) */
+  function rankingBlock(label, o) {
+    return el("div", { class: "dv-ranking" },
+      el("div", {}, el("strong", {}, label + " "), "정답 " + o.found + "종이 " + o.until + "위까지 · " + format(o.ratio, "pct") + " (" + o.found + "/" + o.until + ") · 그 순위의 유사도 " + o.threshold),
+      el("ol", {}, o.top.map((b) => el("li", {}, (b.ok ? "✅ " : "❌ ") + b.title + " (" + b.score + ")"))),
+      o.mixed.length ? el("details", {}, el("summary", {}, "정답 사이에 섞인 책 " + o.mixed_total + "종"),
+        el("ul", {}, o.mixed.map((b) => el("li", {}, b.rank + "위 " + b.title + " (" + b.score + ")")))) : null);
   }
 
   function resultItem(r, open) {
@@ -335,6 +347,9 @@
       expected ? el("div", {}, "기대: " + expected) : null,
       r.output.actual ? el("div", {}, "실제: " + r.output.actual) : null,
       r.output.top ? el("ol", {}, r.output.top.map((b) => el("li", {}, (b.ok ? "✅ " : "❌ ") + b.title + " (" + b.score + ")"))) : null,
+      r.output.vector ? [rankingBlock("임베딩만", r.output.vector), rankingBlock("규칙 적용", r.output.rules)] : null,
+      r.output.skipped ? el("div", { class: "dv-model-sub" }, "검색 대상이 아니라 뺀 정답 도서 " + r.output.skipped + "종") : null,
+      r.output.turns ? el("ol", {}, r.output.turns.map((t) => el("li", {}, t.input + " → " + formatName(t.format)))) : null,
       (r.error && !r.nodes.some((n) => n.error)) || r.output.note ? el("div", { class: "dv-error" }, r.error || r.output.note) : null,
     ];
     if (!r.nodes.length) return el("div", { class: "dv-detail" }, el("div", { class: "dv-detail-q" }, head), body);
@@ -424,10 +439,12 @@
   let books = null;            // [{codes, title, author, difficulty, thumbnail}] (처음 열 때 한 번)
   const picker = { rows: [], onApply: null, optional: false };
 
+  let bookFields = 0;
   /** 누르면 선택 창이 열리는 입력칸. 저장할 값은 숨은 input에 쉼표로 넣음 */
   function bookField(codes, name, optional) {
     const input = el("input", { type: "hidden", name: name });
-    const field = el("button", { type: "button", class: "dv-book-field", "aria-haspopup": "dialog", "aria-labelledby": "bookFieldLabel bookField", id: "bookField" });
+    const id = "bookField" + (bookFields += 1);
+    const field = el("button", { type: "button", class: "dv-book-field", "aria-haspopup": "dialog", "aria-labelledby": id + "Label " + id, id: id });
     function set(next) {
       codes = next;
       input.value = codes.join(", ");
@@ -438,7 +455,7 @@
     field.addEventListener("click", async () => {
       try { await openPicker(codes, set, optional); } catch (e) { notice(e.message, true); }
     });
-    return el("div", { class: "dv-field" }, el("span", { id: "bookFieldLabel" }, "나와야 할 도서" + (optional ? OPTIONAL : "")), field, input);
+    return el("div", { class: "dv-field" }, el("span", { id: id + "Label" }, "나와야 할 도서" + (optional ? OPTIONAL : "")), field, input);
   }
 
   async function openPicker(selected, onApply, optional) {
@@ -492,24 +509,62 @@
     s.value = value || "";
     return s;
   }
-  function flowFields(value) {
-    return [
-      el("label", {}, "나와야 할 응답 양식", selectField("format", config.formats, value.format)),
+  const wordsField = (label, name, value) => el("label", {}, label + OPTIONAL, el("input", { name: name, value: (value || []).join(", ") }));
+
+  const TURNS_MAX = 3;
+  /** 응답 하나의 기대값. 되묻기면 이어서 보낼 답과 그 응답의 기대값을 안에 이어 적음 */
+  function turnFields(value, turn) {
+    const box = el("div", { class: "dv-turn" });
+    const format = selectField("format", config.formats, value.format);
+    const next = el("div", { class: "dv-turn-next" });
+    box.append(
+      el("label", {}, "나와야 할 응답 양식", format),
       el("label", {}, "나와야 할 질문 유형" + OPTIONAL, selectField("intent", config.intents, value.intent, "채점 안 함")),
       bookField(value.book_codes || [], "book_codes", true),
-      el("label", {}, "응답에 모두 들어 있어야 할 말" + OPTIONAL, el("input", { name: "contains", value: (value.contains || []).join(", ") })),
-    ];
+      wordsField("응답에 모두 들어 있어야 할 말", "contains", value.contains),
+      wordsField("응답에 없어야 할 말", "excludes", value.excludes),
+      next);
+    function sync() {
+      const show = format.value === "clarify" && turn < TURNS_MAX;
+      if (!show) { next.replaceChildren(); return; }
+      if (next.children.length) return;
+      const reply = el("input", { name: "reply", value: value.reply || "", placeholder: "파이썬이요" });
+      const after = el("div");
+      const syncAfter = () => {
+        if (!reply.value.trim()) after.replaceChildren();
+        else if (!after.children.length) after.append(turnFields(value.after || {}, turn + 1));
+      };
+      reply.addEventListener("input", syncAfter);
+      next.append(el("label", {}, "되묻기에 보낼 답" + OPTIONAL, reply), after);
+      syncAfter();
+    }
+    format.addEventListener("change", sync);
+    sync();
+    return box;
+  }
+  function readTurn(box) {
+    const own = (name) => [...box.querySelectorAll("[name=" + name + "]")].find((f) => f.closest(".dv-turn") === box);
+    const out = {};
+    ["format", "intent", "book_codes", "contains", "excludes", "reply"].forEach((k) => { const f = own(k); if (f) out[k] = f.value; });
+    const after = box.querySelector(".dv-turn");
+    if (out.reply && after) out.after = readTurn(after);
+    return out;
   }
   function readExpected(fields) {
-    if (benchRole !== "flow") return fields.expected.value;
-    return { format: fields.format.value, intent: fields.intent.value, book_codes: fields.book_codes.value, contains: fields.contains.value };
+    if (benchRole === "flow") return readTurn($("caseExpected").querySelector(".dv-turn"));
+    if (benchRole === "embedding") return { book_codes: fields.expected.value, keywords: fields.keywords.value, holdout: fields.holdout.checked };
+    return fields.expected.value;
   }
 
   function expectedField(value) {
-    if (benchRole === "flow") return flowFields(value || {});
+    if (benchRole === "flow") return turnFields(value || {}, 1);
     const text = Array.isArray(value) ? value.join(", ") : value || "";
     const select = (options) => selectField("expected", options, text);
-    if (benchRole === "embedding") return bookField(Array.isArray(value) ? value : [], "expected");
+    if (benchRole === "embedding") {
+      const v = value || {};
+      return [bookField(v.book_codes || [], "expected"), wordsField("규칙에 쓸 키워드", "keywords", v.keywords),
+        el("label", { class: "dv-check" }, el("input", { type: "checkbox", name: "holdout", checked: Boolean(v.holdout) }), "검증용 (규칙을 고치는 동안 결과를 보지 않음)")];
+    }
     if (benchRole === "answer") return el("label", {}, "응답에 모두 들어 있어야 할 말", el("input", { name: "expected", value: text, placeholder: "정보처리기사, 기출", required: true }));
     if (benchRole === "analyzer") return el("label", {}, "나와야 할 질문 유형", select(config.intents));
     return el("label", {}, "나와야 할 난이도", select(config.difficulties.map((d) => ({ id: d, label: d }))));
@@ -526,7 +581,7 @@
   }
 
   function expectedText(c) {
-    if (benchRole === "flow") return expectedLabel(c.expected);
+    if (benchRole === "flow" || benchRole === "embedding") return expectedLabel(c.expected);
     if (benchRole === "analyzer") return intentName(c.expected);
     return Array.isArray(c.expected) ? c.expected.join(", ") : c.expected;
   }

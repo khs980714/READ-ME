@@ -35,7 +35,7 @@ docker exec read-me-backend-1 python manage.py reembed_books
 
 # 챗봇 테스트
 docker exec read-me-backend-1 python manage.py test chat --keepdb
-docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_blocks tests.test_broad tests.test_clarify tests.test_models
+docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_blocks tests.test_broad tests.test_clarify tests.test_ranking tests.test_models
 docker exec read-me-backend-1 python manage.py test devtools --keepdb
 
 # 벤치마크 기본 문항·이전 측정 결과 넣기 (최초 1회)
@@ -76,12 +76,13 @@ docker exec read-me-backend-1 python manage.py seed_synonyms
 - **임베딩은 BookList 단위**: `book_embeddings`는 `book_list_id` FK. 동일 책 중복 임베딩 방지.
 - **질문 분류 유형**: `keyword_search` / `specific_search` / `goal_oriented` / `career_certification` / `level_based` / `book_detail` / `toc_lookup` / `compare` / `out_of_scope` (분석기 `chains/query_analyzer.py`)
 - **응답 = 블록 JSON**: LLM은 `book_list_id`만 고르고 도서 표시 값은 Django(`books.services.book_cards_payload`)가 채움. 양식 추가 시 `schemas/blocks.py` · `formats/registry.py` · `prompts/composer/formats/*.md` · `static/js/chatbot_blocks.js` 네 곳을 함께 수정 (설계: `docs/chatbot-design.md`)
-- **넓은 질문**("백엔드", "AI", "개발 공부"): 사전 `chains/broad_topics.json`(넓은 말·갈래·처리 방식)으로 판단하고 `chains/broad.py`가 라운지 책을 갈래별로 나눔 (제목만 비교, LLM·임베딩 없음, 10분 캐시). 목록 질문이면 `book_groups` 양식. 항목을 고치면 `tests/test_broad.py`의 318문항 판정 수도 확인
+- **넓은 질문**("백엔드", "AI", "개발 공부"): 사전 `chains/broad_topics.json`(넓은 말·갈래·처리 방식)으로 판단하고 `chains/broad.py`가 라운지 책을 갈래별로 나눔 (제목만 비교, LLM·임베딩 없음, 10분 캐시). 목록 질문이면 `book_groups` 양식. 항목을 고치면 318문항 정답표 `tests/broad_cases.json`도 확인
 - **되묻기**: 넓은 질문은 사전(`recommend: "ask"`) 또는 분석기 `must_ask`로 되묻고, 봉투의 `pending`(화면에는 안 보냄)으로 다음 답을 원래 질문에 이음 (`chains/clarify.py`, `docs/chain.md` §3-1). 최대 2번
 - **도서 카드**: `book_cards`·`book_table`(키워드 검색)·`book_groups`(갈래별 묶음)·`level_ladder`(난이도별 묶음)·`roadmap`·`toc_match`(일치한 목차 줄을 카드 안에)·`cert_kit`(탭·세트)는 같은 가로 캐러셀 카드(`slideCard`)로 표시 (마우스 드래그·터치 스와이프·좌우 반투명 화살표). 번호 붙은 세로 단계(제목·목표)는 순서가 의미 있는 `roadmap`에만 쓰고, 단계마다 도서 추천과 같은 카드 캐러셀을 넣음. 카드 배지(highlight) 없음. 모바일도 동일.
 - **로드맵 조건·검색**: `goal_oriented`이거나, `specific_search`·`level_based`인데 "뭐부터·순서대로·로드맵"을 물으면(`wants_order`, 분석기 + `query_analyzer._ORDER_RE` 보완) `roadmap`. 분석기가 만든 `stage_queries`(단계별 검색어)마다 따로 검색하고, 단계 주제어가 책 정보에 없는 책은 뺌 (`search._goal`·`_stage_books`)
 - **모델 선택**: 역할(`answer`·`analyzer`·`classifier`·`embedding`)마다 공급자·모델을 개발자 페이지(`/dev/`)에서 바꿈. DB `dev_settings` → 없으면 `.env`. 공급자는 FastAPI `providers.py`, 역할은 `model_config.ROLES`와 Django `devtools.models.Role`을 함께 수정
-- **전체 흐름 벤치마크**: `respond()`가 거친 노드(`analyze`→`route`→`search`→`compose`, 또는 `server`·`toc`에서 끝)를 `chains/trace.py`에 기록 → `POST /models/flow` → `dev_benchmark_runs`→`_results`→`_nodes`. 틀리면 처음 어긋난 노드를 오답으로 채점(`benchmark.judge_flow`). 노드·응답 양식을 추가하면 Django `benchmark.NODES`·`FORMATS`도 수정
+- **전체 흐름 벤치마크**: `respond()`가 거친 노드(`analyze`→`route`→`search`→`compose`, 또는 `server`·`toc`에서 끝)를 `chains/trace.py`에 기록 → `POST /models/flow` → `dev_benchmark_runs`→`_results`→`_nodes`. 틀리면 처음 어긋난 노드를 오답으로 채점(`benchmark.judge_flow`). 되묻는 문항은 `expected`에 `reply`(보낼 답)·`after`(그 응답의 기대값)를 이어 적음. 노드·응답 양식을 추가하면 Django `benchmark.NODES`·`FORMATS`도 수정
+- **임베딩 벤치마크**: 정답이 모두 나오는 순위까지의 정답 비율(`cover`)을 `임베딩만`과 `규칙 적용`(`cover_rules`)으로 함께 저장. 순위 규칙은 FastAPI `chains/ranking.py` 하나를 서비스와 벤치마크(`POST /models/rank`)가 같이 씀
 - **로컬 모델 켜고 끄기**: 임베딩으로 Local을 고른 동안만 `local_models`가 모델을 메모리에 올림. 저장 시·벤치마크 종료 시·`model_monitor`가 20초마다 `client.sync_local()` → FastAPI `PUT /models/local` → 로컬 서버 `PUT /models/selected`
 - **임베딩 호환**: 같은 벡터 공간(`providers._SPACES`)의 모델끼리만 화면에서 바꿀 수 있음. NIM `nemotron-3.5-embed-1b`와 로컬 `Nemotron-3-Embed-1B-BF16`은 같은 벡터를 만듦. 다른 모델은 차원 마이그레이션 + `reembed_books` + 임계값 조정 필요
 - **데이터 수집 파이프라인**: 외부 도서 사이트 스크래핑 → LLM 난이도 분류 → 임베딩 생성. Naver API 미사용.
