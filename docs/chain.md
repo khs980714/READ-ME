@@ -48,6 +48,9 @@ Django: 봉투 저장(chat_messages.blocks, id만) → 도서 표시 값 채움(
 ## 3. 검색 (chains/search.py)
 
 - 질문 + 분석 키워드로 임베딩 → `db.vector_search` (intent별 임계값 `retriever.THRESHOLD_MAP`, `config.py`의 `RECOMMENDATION_THRESHOLD_*`)
+- `specific_search`·`level_based` 후보에 자리가 남으면, 제목에 주제가 있는데 유사도 기준에 못 미친 책을 유사도순으로 뒤에 채움 (`search._fill`, 하한 `RELAXED_THRESHOLD`). 이미 찾은 책의 순서는 그대로
+- 특정 시험을 물으면 유사도와 상관없이 그 시험의 책을 모두 후보에 담음 (`search._cert`)
+- "장고 책 찾아줘"처럼 주제만 대고 찾는 질문은 LLM이 `specific_search`로 봐도 `keyword_search`로 바꿈 (`query_analyzer.is_plain_find`). "입문자용 장고 책 찾아줘"처럼 조건이 있으면 그대로 둠
 - `keyword_search` intent는 제목 키워드 검색(`db.keyword_search`)으로 표를 만듦 (`book_table`)
 - 같은 책의 여러 판은 최신판 위주로 정리 (`chains/editions.latest_editions`)
 - "그거 말고 다른 거"(재질문·불만 신호)면 직전 추천 id 제외

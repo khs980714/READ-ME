@@ -12,7 +12,7 @@
 
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, BeforeValidator, Field, TypeAdapter, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, TypeAdapter, model_validator, field_validator
 
 from constants import LEVELS
 
@@ -132,6 +132,14 @@ class CertKitBlock(BaseModel):
     sections: Annotated[list[CertSection], _cap(4), Field(min_length=1)]
     sets: Annotated[list[CertSet], _cap(3)] = []
     notes: Annotated[list[Text(120)], _cap(3)] = []
+
+    @field_validator("sets", mode="before")
+    @classmethod
+    def _drop_single_sets(cls, v):
+        """LLM이 책 1권짜리 세트를 만들면 그 세트만 버림 (양식 전체가 실패해 기본 카드로 바뀌지 않게)."""
+        if not isinstance(v, list):
+            return v
+        return [s for s in v if not (isinstance(s, dict) and isinstance(s.get("book_list_ids"), list) and len(s["book_list_ids"]) < 2)]
 
 
 class BookDetailBlock(BaseModel):

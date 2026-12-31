@@ -5,11 +5,12 @@ LLM 실패 시에도 대화가 끊기지 않도록 정규식 기반 최소 분�
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from langchain_core.messages import HumanMessage
 from openai import RateLimitError
 
+from chains.keywords import expand_terms, known_terms
 from chains.llm_json import invoke_json, load_prompt_file, prompt_version, render_prompt
 from chains.search import BOOK_CODE_RE
 from constants import CATEGORIES, INTENTS, LEVELS
@@ -31,6 +32,9 @@ ANALYZER_PROMPT_VERSION = prompt_version(_PROMPT)
 _LIST_RE = re.compile(r"(?:도서|책)\s*(?:조회|목록)|조회|(?:도서|책)\s*(?:이\s*)?있(?:어|나요|나|습니까|는지)|보여")
 # "순서대로·뭐부터" — LLM이 wants_order를 놓쳐도 단계형(roadmap)으로 답하도록 보완
 _ORDER_RE = re.compile(r"순서|차례대로|단계별|로드맵|(?:뭐|무엇|무슨\s*책|어디(?:서|에서)?)\s*부터|어디서\s*시작")
+# "장고 책 찾아줘" — 주제 말고 다른 조건이 없는 모양 (공백·문장부호를 뺀 글자로 비교)
+_FIND_RE = re.compile(r"(.+?)(?:에대한|에관한|관련(?:된|한)?)?(?:책|도서|서적)들?(?:을|를|좀|한번|다|모두|전부)*(?:찾아|검색해)"
+                      r"(?:봐)?(?:줘|주라|주세요|주실래요?|줄래|주십시오)요?")
 _LEVEL_WORDS = {"입문": "입문", "초보": "입문", "기초": "입문", "초급": "초급", "중급": "중급", "고급": "고급", "심화": "고급"}
 
 
@@ -48,6 +52,13 @@ def is_list_question(question: str) -> bool:
     return bool(_LIST_RE.search(question))
 
 
+def is_plain_find(question: str, terms: Iterable[str]) -> bool:
+    """"장고 책 찾아줘"처럼 terms 중 하나만 대고 찾아 달라는 질문인가. "입문자용 장고 책 찾아줘"는 조건이 있으므로 아님."""
+    squash = lambda t: re.sub(r"[\s.,!?~]+", "", t).lower()      # noqa: E731
+    m = _FIND_RE.fullmatch(squash(question))
+    return bool(m) and m.group(1) in {squash(t) for t in terms}
+
+
 def fallback_analysis(question: str) -> QueryAnalysis:
     """LLM 없이 만드는 최소 분석 (분석기 장애 대비)."""
     if BOOK_CODE_RE.search(question):
@@ -63,6 +74,9 @@ def fallback_analysis(question: str) -> QueryAnalysis:
 def _complete(analysis: QueryAnalysis, question: str) -> QueryAnalysis:
     """LLM이 놓친 값을 규칙으로 보완 (정상 경로·대체 경로 공통)."""
     analysis.wants_order = analysis.wants_order or bool(_ORDER_RE.search(question))
+    # "찾아줘"는 추천으로도 목록으로도 읽혀, 직전 대화에 따라 LLM의 판단이 달라짐 → 조건이 없으면 항상 목록
+    if analysis.intent == "specific_search" and is_plain_find(question, expand_terms(analysis.keywords[:1]) or known_terms()):
+        analysis.intent = "keyword_search"
     return analysis
 
 

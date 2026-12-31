@@ -3,13 +3,16 @@
     docker exec -w /app read-me-fastapi_server-1 python -m unittest tests.test_ranking -v
 """
 
+import asyncio
 import unittest
+from unittest import mock
 
 from tests.test_broad import BuiltinSynonyms
 
 from chains.concepts import concept_terms, keyword_groups
 from chains.ranking import rerank, title_ratio, topic_keywords
 from chains.retriever import filter_by_exam
+from schemas.analysis import QueryAnalysis
 
 
 class RankingTest(BuiltinSynonyms):
@@ -47,6 +50,62 @@ class RankingTest(BuiltinSynonyms):
         self.assertEqual(filter_by_exam("리눅스마스터", books), [])
         self.assertEqual([b["book_list_id"] for b in filter_by_exam("정보처리기사", books + [{"book_list_id": 9, "title": "정보처리산업기사 실기"}])], [2, 3])
 
+
+class FillTest(BuiltinSynonyms):
+    """제목이 맞는데 유사도 기준에 못 미친 책을 남은 자리에 채움 (DB·임베딩 mock)."""
+
+    BOOKS = {  # id → (제목, 부제, 난이도, 유사도)
+        1: ("파이썬 웹 프로그래밍", "Django(장고)로 배우는 웹 개발", "중급", 0.47),
+        2: ("Do it! 점프 투 장고", "", "입문", 0.31),
+        3: ("장고 옛날이야기", "", "중급", 0.10),          # 제목만 맞고 질문과 먼 책
+        4: ("예제로 배우는 Vue.js", "Django 연동까지", "중급", 0.30),   # 부제에만 있음
+        5: ("혼자 공부하는 파이썬", "", "입문", 0.36),
+    }
+
+    def run_search(self, func, a, exclude=(), limit=8):
+        from chains import search
+        ranked = sorted(self.BOOKS, key=lambda i: -self.BOOKS[i][3])
+
+        async def vector_search(emb, threshold, n, difficulty=None, is_cert=False, category=None):
+            return [{"book_list_id": i, "title": self.BOOKS[i][0], "score": self.BOOKS[i][3]} for i in ranked
+                    if self.BOOKS[i][3] >= threshold and difficulty in (None, self.BOOKS[i][2])][:n]
+
+        async def keyword_search(term):
+            return [i for i, b in self.BOOKS.items() if term.lower() in f"{b[0]} {b[1]}".lower()]
+
+        async def context(ids, **kw):
+            return {i: {"book_list_id": i, "title": self.BOOKS[i][0], "subtitle": self.BOOKS[i][1], "edition": "", "categories": [],
+                        "difficulty": self.BOOKS[i][2], "publication_year": 2024, "description": "", "copies": 1} for i in ids}
+
+        with mock.patch.multiple(search, vector_search=vector_search, keyword_search=keyword_search, fetch_book_context=context,
+                                 get_embeddings=mock.AsyncMock(return_value=[0.0]),
+                                 THRESHOLD_MAP={**search.THRESHOLD_MAP, "specific_search": 0.34, "level_based": 0.34}):
+            res = asyncio.run(func(search)("q", a, set(exclude), limit))
+        return [c["book_list_id"] for c in res.candidates]
+
+    def test_specific(self):
+        a = QueryAnalysis(intent="specific_search", keywords=["Django"])
+        run = lambda **kw: self.run_search(lambda s: s._specific, a, **kw)      # noqa: E731
+        self.assertEqual(run(), [1, 5, 2])                  # 찾은 순서는 그대로, 점프 투 장고만 뒤에
+        self.assertEqual(run(limit=2), [1, 5])              # 자리가 없으면 채우지 않음
+        self.assertEqual(run(exclude=[2]), [1, 5])          # "그거 말고"로 뺀 책은 되살리지 않음
+
+    def test_most_specific_keyword(self):
+        """키워드가 여럿이면 책이 적은 쪽(장고 2권 < 파이썬 3권)으로 채움."""
+        a = QueryAnalysis(intent="specific_search", keywords=["Python", "Django"])
+        with mock.patch.object(self, "BOOKS", {**self.BOOKS, 6: ("파이썬 코딩의 기술", "", "중급", 0.29)}):
+            self.assertEqual(self.run_search(lambda s: s._specific, a), [1, 5, 2])
+
+    def test_level(self):
+        a = QueryAnalysis(intent="level_based", level="입문", keywords=["Django"])
+        self.assertEqual(self.run_search(lambda s: s._level, a, limit=12), [5, 2])
+
+    def test_exam_books_are_all_found(self):
+        """다른 시험 책이 상위를 차지해도 물어본 시험 책은 모두 담음."""
+        a = QueryAnalysis(intent="career_certification", keywords=["SQLD"])
+        books = {1: ("이기적 SQLD", "", "입문", 0.6), 2: ("ADsP 데이터분석 준전문가", "", "입문", 0.5), 3: ("유선배 SQLD 과외노트", "", "입문", 0.05)}
+        with mock.patch.object(self, "BOOKS", books):
+            self.assertEqual(self.run_search(lambda s: s._cert, a, limit=2), [1, 3])
 
 if __name__ == "__main__":
     unittest.main()

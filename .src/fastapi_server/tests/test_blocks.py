@@ -104,6 +104,17 @@ class SanitizeTest(unittest.TestCase):
         for b in env["blocks"]:
             BlockAdapter.validate_python(b)
 
+    def test_single_book_set_is_dropped_not_whole_cert_kit(self):
+        raw = {"blocks": [
+            {"type": "text", "content": "안내"},
+            {"type": "cert_kit", "exam": "SQLD", "sections": [{"name": "필기", "items": [{"book_list_id": 1, "reason": "a"}, {"book_list_id": 2, "reason": "b"}]}],
+             "sets": [{"label": "1권짜리", "book_list_ids": [1]}, {"label": "세트", "book_list_ids": [1, 2]}], "notes": []},
+            {"type": "followups", "suggestions": ["다음"]},
+        ]}
+        blocks, _ = sanitize(raw, "cert_kit", {1, 2})
+        kit = next(b for b in blocks if b["type"] == "cert_kit")
+        self.assertEqual([s["label"] for s in kit["sets"]], ["세트"])
+
 
 class SchemaTest(unittest.TestCase):
     def test_long_strings_are_clipped_not_rejected(self):
