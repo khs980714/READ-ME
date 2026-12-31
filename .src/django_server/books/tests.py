@@ -289,6 +289,31 @@ class BookManageViewTest(TestCase):
         resp = self.client.get(reverse("books:list"), {"q": "python 혼자"})   # 단어끼리는 AND
         self.assertEqual([bk.pk for bk in resp.context["books"]], [ko.pk])
 
+    def test_seed_synonyms_makes_korean_titles_searchable(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        from .models import SearchSynonym
+        titles = {"Claude": "클로드 코드 완벽 가이드", "Unity": "유니티 교과서", "Hadoop": "하둡 완벽 가이드", "Spark": "스파크 입문"}
+        books = {q: self.make_book(code=f"D-92{n}", title=t) for n, (q, t) in enumerate(titles.items())}
+        SearchSynonym.objects.create(terms=["클로드", "Claude AI"], source="ai")
+        before = list(SearchSynonym.objects.order_by("id").values_list("id", "terms"))
+        call_command("seed_synonyms", stdout=(out := StringIO()))
+        self.assertIn("[합침] 클로드, Claude AI  ← Claude", out.getvalue())
+        self.assertEqual(list(SearchSynonym.objects.order_by("id").values_list("id", "terms")), before)     # 미리 보기는 저장 안 함
+
+        call_command("seed_synonyms", "--apply", stdout=StringIO())
+        self.assertEqual(SearchSynonym.objects.get(terms__contains=["클로드"]).terms, ["클로드", "Claude AI", "Claude"])
+        self.assertEqual(SearchSynonym.objects.get(terms__contains=["쿠버네티스"]).terms, ["Kubernetes", "쿠버네티스", "k8s"])
+        self.client.cookies.clear()
+        for q, book in books.items():
+            resp = self.client.get(reverse("books:list"), {"q": q})
+            self.assertEqual([bk.pk for bk in resp.context["books"]], [book.pk], q)
+
+        call_command("seed_synonyms", "--apply", stdout=(out := StringIO()))     # 다시 실행해도 그대로
+        self.assertIn("새 묶음 0개, 합침 0개, 그대로 41개", out.getvalue())
+
     def test_public_list_searches_multiple_codes_in_order(self):
         # 챗봇 "도서 목록에서 더 보기"(/?q=D-902, D-901): 입력한 코드만, 입력 순서대로
         a = self.make_book(code="D-901", title="Python 입문")

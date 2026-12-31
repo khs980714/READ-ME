@@ -12,18 +12,33 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Collection
 
 _GROUPS: list[tuple[str, ...]] = [
     ("Django", "장고"), ("Python", "파이썬"), ("Java", "자바"), ("JavaScript", "자바스크립트"),
     ("TypeScript", "타입스크립트"), ("React", "리액트"), ("Vue", "뷰"), ("Spring", "스프링"),
     ("Spring Boot", "스프링 부트"), ("Docker Compose", "도커 컴포즈"), ("Kotlin", "코틀린"), ("Docker", "도커"),
-    ("Kubernetes", "쿠버네티스"), ("Linux", "리눅스"), ("Git", "깃"), ("GitHub", "깃허브"),
+    ("Kubernetes", "쿠버네티스", "k8s"), ("Linux", "리눅스"), ("Git", "깃"), ("GitHub", "깃허브"),
     ("Colab", "코랩"), ("Jupyter", "주피터"), ("Lambda", "람다"), ("AWS", "아마존 웹 서비스"),
     ("Node.js", "노드"), ("Flask", "플라스크"), ("FastAPI", "패스트API"),
     ("MySQL", "마이SQL"), ("Oracle", "오라클"), ("Redis", "레디스"), ("Kafka", "카프카"),
     ("Pandas", "판다스"), ("NumPy", "넘파이"), ("TensorFlow", "텐서플로"),
     ("PyTorch", "파이토치"), ("Algorithm", "알고리즘"), ("Network", "네트워크"),
     ("정보처리기사", "정처기"), ("C++", "씨쁠쁠"), ("Go", "고랭"),
+    # 아래는 Django books/seed/synonyms.json 과 같은 묶음 (함께 수정)
+    ("MongoDB", "몽고DB", "몽고디비"), ("DevOps", "데브옵스"), ("Azure", "애저"), ("Hadoop", "하둡"),
+    ("Spark", "스파크"), ("Scala", "스칼라"), ("MapReduce", "맵리듀스"), ("Unity", "유니티"), ("Laravel", "라라벨"),
+    ("BigQuery", "빅쿼리"), ("IntelliJ", "인텔리제이"), ("ChatGPT", "챗GPT", "챗지피티"), ("Claude", "클로드"),
+    ("Claude Code", "클로드 코드"), ("Obsidian", "옵시디언"), ("Cisco", "시스코"), ("AI", "인공지능", "인공 지능"),
+    ("머신러닝", "머신 러닝", "Machine Learning", "기계학습"), ("딥러닝", "딥 러닝", "Deep Learning"),
+    ("빅데이터", "빅 데이터", "Big Data"), ("코딩 테스트", "코딩테스트", "코테", "코딩 시험"),
+    ("클린 코드", "클린코드", "Clean Code"), ("클린 아키텍처", "Clean Architecture"),
+    ("디자인 패턴", "디자인패턴", "Design Pattern"), ("마이크로서비스", "MSA", "Microservice"),
+    ("사이트 신뢰성 엔지니어링", "SRE"), ("도메인 주도 설계", "DDD"), ("구글 클라우드", "GCP", "Google Cloud"),
+    ("컴퓨터 비전", "Computer Vision"), ("영상처리", "영상 처리", "이미지 처리"), ("크롤링", "스크레이핑", "스크래핑"),
+    ("UX/UI", "UI/UX"), ("애자일", "Agile"), ("스크럼", "Scrum"), ("빅데이터분석기사", "빅분기"),
+    ("컴퓨터 과학", "컴퓨터과학"), ("데이터 분석", "데이터분석"), ("객체지향", "객체 지향"), ("LLM", "대규모 언어 모델", "거대 언어 모델"),
+    ("자소서", "자기소개서"),
 ]
 logger = logging.getLogger(__name__)
 SYNONYM_CACHE_SEC = 60
@@ -73,6 +88,28 @@ def expand_terms(terms: list[str], max_terms: int = 10) -> list[str]:
                 seen.add(w.lower())
                 out.append(w)
     return out[:max_terms]
+
+
+def mentions(text: str, term: str, known: Collection[str] | None = None) -> bool:
+    """text에 term이 낱말로 들어 있는가 (자바 ≠ 자바스크립트, C ≠ C++·CSS). 동의어로 넓히지는 않음.
+
+    known: 동의어 표에 있는 모든 낱말(소문자). 한글은 이 표에 있는 더 긴 낱말의 앞부분이면 다른 낱말로 봄.
+    """
+    known = _index() if known is None else known
+    t, w = text.lower(), term.lower().strip()
+    if not w:
+        return False
+    if w.isascii():     # C ≠ C++·C#·CSS, Go ≠ GoF·MongoDB, Java ≠ JavaScript
+        return re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z]|\+\+|#)", t) is not None
+    # "데이터 분석"처럼 띄어 쓴 표기도 표에 있으면 두 낱말을 붙여 쓴 것일 뿐이므로 "데이터"가 있는 것으로 봄
+    tails = [k[len(w):] for k in known
+             if len(k) > len(w) and k.startswith(w) and k[len(w)] != " " and f"{w} {k[len(w):]}" not in known]
+    for m in re.finditer(re.escape(w), t):
+        if len(w) == 1 and m.start() and "가" <= t[m.start() - 1] <= "힣":     # 뷰 ≠ 인터뷰
+            continue
+        if not any(t[m.end():].lstrip().startswith(x) for x in tails):         # 자바 ≠ 자바스크립트·자바 스크립트
+            return True
+    return False
 
 
 # 제목 줄임말 (book_detail · compare 의 제목 매칭용)
