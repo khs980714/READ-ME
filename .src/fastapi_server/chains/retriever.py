@@ -26,26 +26,16 @@ def extract_certification_name(question: str) -> str | None:
     return m.group() if m else None
 
 
-def filter_by_certification(cert_name: str, books: list[dict]) -> list[dict]:
-    """자격증명과 다른 등급의 자격증 도서를 필터링합니다.
+def filter_by_exam(exam: str, books: list[dict]) -> list[dict]:
+    """다른 시험의 책을 제외합니다. 제목에 시험 이름이 없는 일반 도서는 유지합니다.
 
-    도서 제목에서 자격증명을 추출한 뒤, 질문에 언급된 자격증명과 다르면 제외합니다.
-    제목에 자격증명이 없는 도서(일반 도서)는 유지합니다.
-
-    예) cert_name="정보처리기사" → "정보처리산업기사 실기" 제목의 도서 제외
-        cert_name="정보처리기사" → "파이썬 완벽 가이드" 제목의 도서 유지
-
-    필터링 결과가 비어있으면 원본 목록을 반환합니다 (안전 fallback).
+    맞는 시험 책이 하나도 없으면 빈 목록 → 다른 시험 책으로 채우지 않고 없다고 안내하게 합니다.
+    예) "정보처리기사" → "정보처리산업기사 실기" 제외, "SQLD" → "ADsP 데이터 분석 준전문가" 제외
     """
-    filtered = []
-    for book in books:
-        title_cert = _CERT_NAME_RE.search(book["title"])
-        if title_cert is None:
-            filtered.append(book)
-        elif title_cert.group() == cert_name:
-            filtered.append(book)
-
-    return filtered if filtered else books
+    exams = {b["book_list_id"]: exam_of(b["title"]) for b in books}
+    if exam not in exams.values():
+        return []
+    return [b for b in books if exams[b["book_list_id"]] in (exam, None)]
 
 
 def extract_exam_type(question: str) -> str | None:

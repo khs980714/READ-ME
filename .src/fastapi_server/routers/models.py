@@ -20,6 +20,7 @@ from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
 from chains import classify
+from chains.concepts import keyword_groups
 from chains.query_analyzer import analyze_with_llm
 from chains.ranking import rerank
 from chains.respond import respond
@@ -213,4 +214,4 @@ async def rank(req: RankRequest):
     """벡터 순위에 서비스와 같은 순위 규칙을 적용 (벤치마크의 '규칙 적용' 결과용)."""
     ids = [i for i, _ in req.vector]
     books = await fetch_book_context(ids, desc_len=0)
-    return {"ranked": [i for i, _ in rerank(ids, books, req.keywords)]}
+    return {"ranked": [i for i, _ in rerank(ids, books, keyword_groups(req.question, req.keywords))]}

@@ -51,7 +51,8 @@ Django: 봉투 저장(chat_messages.blocks, id만) → 도서 표시 값 채움(
 - `keyword_search` intent는 제목 키워드 검색(`db.keyword_search`)으로 표를 만듦 (`book_table`)
 - 같은 책의 여러 판은 최신판 위주로 정리 (`chains/editions.latest_editions`)
 - "그거 말고 다른 거"(재질문·불만 신호)면 직전 추천 id 제외
-- 수준별: 난이도 필터 후 부족하면 보완 / 자격증: 자격증 이름·시험 종류로 거름
+- 벡터·키워드 검색이 모두 비면 제목 검색에 한 방향 개념 사전(`chains/concepts.py`)의 검색어도 더함
+- 수준별: 난이도 필터 후 부족하면 보완 / 자격증: `exam_of`로 다른 시험 책을 제외하고, 맞는 시험 책이 없으면 없다고 안내
 
 ### 넓은 질문 (chains/broad.py)
 
