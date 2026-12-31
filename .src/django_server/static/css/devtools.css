@@ -76,6 +76,13 @@ button.dv-status:hover { border-color: var(--red); }
 .dv-job { margin-top: 12px; font-size: 0.84rem; overflow-wrap: anywhere; }
 .dv-job progress { width: 100%; height: 8px; accent-color: var(--primary); }
 .dv-case-form, #caseExpected { display: grid; gap: 10px; }
+.dv-turn { display: grid; gap: 10px; }
+.dv-turn-next:empty { display: none; }
+.dv-turn-next { display: grid; gap: 10px; }
+.dv-turn .dv-turn { padding-left: 12px; border-left: 3px solid var(--border); }
+.dv-ranking { margin-top: 8px; }
+.dv-case-form label.dv-check { display: flex; align-items: center; gap: 6px; }
+.dv-case-form label.dv-check input { width: auto; }
 .dv-case-form label, .dv-field { display: grid; gap: 4px; font-size: 0.82rem; font-weight: 600; color: var(--text-sub); }
 
 .dv-dialog { width: min(860px, calc(100vw - 32px)); max-height: 84vh; margin: auto; padding: 20px; border: none; border-radius: var(--radius); box-shadow: var(--shadow-md); }

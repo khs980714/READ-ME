@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from chains import broad
 from chains.editions import latest_editions, strip_edition, year_of
 from chains.keywords import expand_terms, mentions, title_token_groups
+from chains.ranking import core_terms
 from chains.retriever import (
     THRESHOLD_MAP,
     extract_certification_name,
@@ -211,18 +212,6 @@ async def _level(question: str, a: QueryAnalysis, exclude: set[int], limit: int)
     return SearchResult(format="level_ladder", candidates=await _with_context(scored, limit), notices=notices)
 
 
-# 단계 검색어에서 주제가 아닌 말 (수준·형식) — 남은 말이 그 단계의 주제어
-_STAGE_GENERIC = re.compile(
-    r"^(?:입문|기초|기본|초급|중급|고급|심화|개요|실습|실전|문법|활용|준비|이해|핵심|정리|공부|학습|"
-    r"및|과|와|책|도서|프로젝트|포트폴리오|튜닝|최적화|전략|방법|실무)$"
-)
-
-
-def _core_terms(query: str) -> list[str]:
-    """'SQL 중급 튜닝' → ['SQL'], '백엔드 프로젝트 및 포트폴리오' → ['백엔드']."""
-    return [w for w in re.split(r"[\s·/,()]+", query) if w and not _STAGE_GENERIC.match(w)]
-
-
 async def _stage_books(query: str, th: float, n: int, used: set[int]) -> list[dict]:
     """로드맵 한 단계의 도서.
 
@@ -231,7 +220,7 @@ async def _stage_books(query: str, th: float, n: int, used: set[int]) -> list[di
     주제어가 없거나 아무 책도 맞지 않으면 그 단계는 비움 (작성기가 단계를 만들지 않음).
     """
     pool = [b for b in await _vector(query, th, n * 3 + len(used)) if b["book_list_id"] not in used]
-    terms = _core_terms(query)
+    terms = core_terms(query)
     if not terms:
         return pool[:n]
     main = expand_terms(terms[:1])

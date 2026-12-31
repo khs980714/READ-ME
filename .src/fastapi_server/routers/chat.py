@@ -11,12 +11,12 @@ import logging
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from openai import RateLimitError
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from chains.respond import ChatResult, respond
 from config import settings
 from limiter import limiter
-from schemas.analysis import PendingClarify
+from schemas.analysis import PendingClarify, parse_pending
 
 logger = logging.getLogger(__name__)
 
@@ -40,12 +40,7 @@ class RespondRequest(BaseModel):
     @field_validator("pending", mode="before")
     @classmethod
     def _pending(cls, v):
-        """저장된 값이 깨져 있어도 대화가 계속되게 422 대신 없는 것으로 처리."""
-        try:
-            return PendingClarify.model_validate(v) if v else None
-        except ValidationError:
-            logger.warning("되묻기 정보(pending)를 읽을 수 없어 무시")
-            return None
+        return parse_pending(v)
 
     @field_validator("history")
     @classmethod

@@ -369,11 +369,11 @@ class GoalSearchTest(unittest.TestCase):
         self.assertEqual([c["book_list_id"] for c in res.candidates], [8])
         self.assertEqual(res.notices, [])
 
-    def test_core_terms(self):
-        from chains.search import _core_terms
-        self.assertEqual(_core_terms("SQL 중급 튜닝"), ["SQL"])
-        self.assertEqual(_core_terms("백엔드 프로젝트 및 포트폴리오"), ["백엔드"])
-        self.assertEqual(_core_terms("CS 면접·코딩 테스트"), ["CS", "면접", "코딩", "테스트"])
+    def testcore_terms(self):
+        from chains.ranking import core_terms
+        self.assertEqual(core_terms("SQL 중급 튜닝"), ["SQL"])
+        self.assertEqual(core_terms("백엔드 프로젝트 및 포트폴리오"), ["백엔드"])
+        self.assertEqual(core_terms("CS 면접·코딩 테스트"), ["CS", "면접", "코딩", "테스트"])
 
 
 class TocTest(unittest.TestCase):

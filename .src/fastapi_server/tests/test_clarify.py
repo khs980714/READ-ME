@@ -123,9 +123,11 @@ def group(value, n=2):
 class FlowTest(BuiltinSynonyms):
     """respond() 전체 — 분석·검색·작성기만 대체."""
 
+    gather_books = [{"book_list_id": 1, "title": "책"}]
+
     def run_respond(self, message, history=(), p=None, analysis=None):
         self.analyze = mock.AsyncMock(return_value=analysis or QueryAnalysis(intent="goal_oriented", keywords=["백엔드"], stage_queries=["Python 입문"]))
-        self.gather = mock.AsyncMock(return_value=SearchResult(format="roadmap", candidates=[{"book_list_id": 1, "title": "책"}]))
+        self.gather = mock.AsyncMock(return_value=SearchResult(format="roadmap", candidates=self.gather_books))
         self.compose = mock.AsyncMock(return_value=mock.Mock(
             envelope={"schema_version": "rf-1", "intent": "goal_oriented", "format": "roadmap", "blocks": [{"type": "text", "content": "x"}]},
             retried=False, fallback=False, errors=[], dropped_ids=[], dropped_blocks=[]))
@@ -164,7 +166,10 @@ class FlowTest(BuiltinSynonyms):
         self.assertTrue(any("라운지에 C(으)로 된 백엔드 책이 없습니다" in n for n in self.gather.return_value.notices))
         with mock.patch.object(clarify, "invoke_json", mock.AsyncMock(return_value={"result": "answer", "values": ["Scala"]})):
             self.run_respond("스칼라로 하고 있어요", p=pending())        # 사전에 없는 언어
-        self.assertTrue(any("Scala(으)로 된" in n for n in self.gather.return_value.notices))
+            self.assertTrue(any("Scala(으)로 된" in n for n in self.gather.return_value.notices))
+            self.gather_books = [{"book_list_id": 1, "title": "스칼라 웹 서버"}]        # 한글 제목이어도 있는 것으로 봄
+            self.run_respond("스칼라로 하고 있어요", p=pending())
+            self.assertFalse(any("없습니다" in n for n in self.gather.return_value.notices))
         self.run_respond("파이썬이요", p=pending())
         self.assertFalse(any("없습니다" in n for n in self.gather.return_value.notices))
 

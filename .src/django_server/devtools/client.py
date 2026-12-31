@@ -70,9 +70,17 @@ def embed(provider: str, model: str, texts: list[str], input_type: str) -> tuple
     return data["vectors"], data["latency_ms"]
 
 
-def flow(text: str, models: dict[str, dict]) -> dict:
-    """질문 1개를 챗봇 전체 과정에 넣은 결과 {nodes, error, latency_ms, intent, format, summary}."""
-    return _call("POST", "flow", {"input": text, "models": models}, 200)
+def flow(text: str, models: dict[str, dict], pending: dict | None = None) -> dict:
+    """질문 1개를 챗봇 전체 과정에 넣은 결과 {nodes, error, latency_ms, intent, format, summary, pending}.
+
+    pending: 직전 응답이 되묻기였을 때 그 응답의 pending (이번 입력을 그 답으로 이어 감).
+    """
+    return _call("POST", "flow", {"input": text, "models": models, "pending": pending}, 200)
+
+
+def rank(question: str, keywords: list[str], vector: list[tuple[int, float]]) -> list[int]:
+    """벡터 순위에 서비스의 순위 규칙을 적용한 book_list_id 순서."""
+    return _call("POST", "rank", {"question": question, "keywords": keywords, "vector": vector}, 30)["ranked"]
 
 
 def run(role: str, provider: str, model: str, text: str) -> tuple[dict, int]:

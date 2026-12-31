@@ -3,6 +3,7 @@
     docker exec read-me-backend-1 python manage.py seed_benchmark
 
 여러 번 실행해도 됩니다: 이미 있는 문항(같은 입력)과 결과(같은 모델·측정 시각)는 건드리지 않습니다.
+단, 정답 도서가 기본 문항과 같은 임베딩 문항에 규칙용 키워드가 없으면 그 값만 채웁니다.
 """
 
 import json
@@ -12,7 +13,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from devtools.models import BenchmarkCase, BenchmarkNode, BenchmarkResult, BenchmarkRun
+from devtools.models import BenchmarkCase, BenchmarkNode, BenchmarkResult, BenchmarkRun, Role
 
 SEED = Path(__file__).resolve().parents[2] / "seed" / "benchmark.json"
 
@@ -31,11 +32,16 @@ class Command(BaseCommand):
     @transaction.atomic
     def handle(self, *args, **options):
         data = json.loads(SEED.read_text(encoding="utf-8"))
-        cases = runs = 0
+        cases = runs = filled = 0
         for c in data["cases"]:
-            _, created = BenchmarkCase.objects.get_or_create(
+            case, created = BenchmarkCase.objects.get_or_create(
                 role=c["role"], input=c["input"], defaults={"expected": c["expected"], "note": c.get("note", "")})
             cases += created
+            if (not created and case.role == Role.EMBEDDING and "keywords" not in case.expected
+                    and case.expected.get("book_codes") == c["expected"]["book_codes"]):
+                case.expected = c["expected"]
+                case.save(update_fields=["expected"])
+                filled += 1
         for r in data["runs"]:
             finished = datetime.fromisoformat(r["finished_at"])
             run, created = BenchmarkRun.objects.get_or_create(
@@ -45,4 +51,4 @@ class Command(BaseCommand):
             if created:
                 _add_results(run, r["results"])
             runs += created
-        self.stdout.write(self.style.SUCCESS(f"문항 {cases}개, 결과 {runs}개 추가"))
+        self.stdout.write(self.style.SUCCESS(f"문항 {cases}개, 결과 {runs}개 추가, 키워드 {filled}개 채움"))

@@ -5,6 +5,7 @@ POST /models/check   : 모델마다 짧은 요청을 보내 동작 확인
 POST /models/embed   : 지정한 모델로 임베딩 (저장하지 않음)
 POST /models/flow    : 질문 1개를 챗봇 전체 과정에 넣고 거친 노드별 결과를 반환
 PUT  /models/local   : 로컬 모델 서버를 지금 선택에 맞춤 (Local을 고르면 올리고, 아니면 내림)
+POST /models/rank    : 벡터 순위에 서비스와 같은 순위 규칙을 적용
 POST /models/run     : 지정한 모델로 분석기·분류기·답변 작성기를 1회 실행
 """
 
@@ -20,12 +21,15 @@ from pydantic import BaseModel, Field
 
 from chains import classify
 from chains.query_analyzer import analyze_with_llm
+from chains.ranking import rerank
 from chains.respond import respond
 from chains.trace import Trace, error_text
 from config import settings
+from db import fetch_book_context
 from llm import embed_texts, get_llm
 from model_config import ROLES, ModelRef, clear_cache, get_model, override
 from providers import PROVIDERS, describe_error, embedding_space, list_models
+from schemas.analysis import parse_pending
 
 router = APIRouter()
 
@@ -73,6 +77,13 @@ class FlowModel(BaseModel):
 class FlowRequest(BaseModel):
     input: str = Field(min_length=1, max_length=4000)
     models: dict[Literal["analyzer", "answer", "embedding"], FlowModel]      # 빠진 역할은 현재 설정을 씀
+    pending: dict | None = None     # 직전 응답이 되묻기였을 때 그 응답의 pending
+
+
+class RankRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    keywords: list[str] = Field(default_factory=list, max_length=20)
+    vector: list[tuple[int, float]] = Field(max_length=5000)      # (book_list_id, 유사도) 높은 순
 
 
 def _current() -> dict[str, dict]:
@@ -186,11 +197,20 @@ async def flow(req: FlowRequest):
         for role, m in req.models.items():
             stack.enter_context(override(role, ModelRef(m.provider, m.model)))
         try:
-            result = await respond(req.input, [], [], trace=trace)
+            result = await respond(req.input, [], [], trace=trace, pending=parse_pending(req.pending))
         except Exception as exc:
             error = error_text(exc)
     return {
         "nodes": trace.nodes, "error": error, "latency_ms": round((time.perf_counter() - t0) * 1000),
         "intent": result.envelope["intent"] if result else "", "format": result.envelope["format"] if result else "",
         "summary": result.summary if result else "",
+        "pending": result.envelope.get("pending") if result else None,
     }
+
+
+@router.post("/rank")
+async def rank(req: RankRequest):
+    """벡터 순위에 서비스와 같은 순위 규칙을 적용 (벤치마크의 '규칙 적용' 결과용)."""
+    ids = [i for i, _ in req.vector]
+    books = await fetch_book_context(ids, desc_len=0)
+    return {"ranked": [i for i, _ in rerank(ids, books, req.keywords)]}

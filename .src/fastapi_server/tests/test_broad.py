@@ -74,9 +74,15 @@ class DecideTest(BuiltinSynonyms):
         self.assertIsNone(broad.decide("백엔드 책", QueryAnalysis(intent="specific_search", mentioned_books=["백엔드 개발"])))
 
     def test_318_questions(self):
-        cases = json.loads((Path(__file__).parent / "classifier_test_cases.json").read_text(encoding="utf-8"))
-        got = Counter(d[1] if (d := decide(c["question"], c["expected"])) else "answer" for c in cases)
-        self.assertEqual(got, {"ask": 14, "group": 23, "answer": 281})
+        """정답표(broad_cases.json)와 문항별로 비교. 사전을 고쳐 판정이 달라지면 정답표도 확인하고 함께 고침."""
+        cases = json.loads((Path(__file__).parent / "broad_cases.json").read_text(encoding="utf-8"))
+        intents = {c["question"]: c["expected"] for c in json.loads(
+            (Path(__file__).parent / "classifier_test_cases.json").read_text(encoding="utf-8"))}
+        self.assertEqual(len(cases), len(intents))
+        for c in cases:
+            with self.subTest(q=c["question"]):
+                self.assertEqual(d[1] if (d := decide(c["question"], intents[c["question"]])) else "answer", c["action"])
+        self.assertEqual(Counter(c["action"] for c in cases), {"ask": 14, "group": 23, "answer": 281})
 
 
 def book(i, title, cats=(), level="초급", year=2024):

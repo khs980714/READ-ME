@@ -197,7 +197,7 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 `/chat/respond`와 같은 요청. NDJSON으로 `stage` · `text` · 마지막에 `final {data}` 또는 `error {status}`
 
 #### `/models/*` (개발자 페이지용)
-GET `catalog` · POST `check`(짧은 호출로 동작 확인) · POST `embed`(저장하지 않는 임베딩) · PUT `local`(로컬 모델 서버를 현재 선택에 맞춰 올리거나 내림) · POST `run`(분석기·분류기·답변을 지정 모델로 1회 실행) · POST `flow`(질문 1개를 챗봇 전체 과정에 넣고 거친 노드별 결과 `nodes: [{node, provider, model, output, next, ms, error}]` 반환)
+GET `catalog` · POST `check`(짧은 호출로 동작 확인) · POST `embed`(저장하지 않는 임베딩) · PUT `local`(로컬 모델 서버를 현재 선택에 맞춰 올리거나 내림) · POST `run`(분석기·분류기·답변을 지정 모델로 1회 실행) · POST `flow`(질문 1개를 챗봇 전체 과정에 넣고 거친 노드별 결과 `nodes: [{node, provider, model, output, next, ms, error}]`와 `pending` 반환. 요청에 `pending`을 넣으면 되묻기의 답으로 이어 감) · POST `rank`(`{question, keywords, vector: [[book_list_id, 유사도], …]}` → 순위 규칙을 적용한 `{ranked}`)
 
 #### GET `/health`
 `{"status": "ok"}` — 인증 없음 (docker 헬스체크)
