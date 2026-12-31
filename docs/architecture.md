@@ -94,8 +94,8 @@ sequenceDiagram
 
     B->>D: POST /chat/api/sessions/<uuid>/messages/ {message}
     D->>D: 소유자 확인 · 사용량 제한 (Redis)
-    D->>DB: 직전 대화 6개 · 직전 추천 id
-    D->>F: {message, history, exclude_book_list_ids} + X-Internal-Token · X-Owner-Key
+    D->>DB: 직전 대화 6개 · 직전 추천 id · 되묻기 정보(pending)
+    D->>F: {message, history, exclude_book_list_ids, pending} + X-Internal-Token · X-Owner-Key
     F->>F: 분석기 → 검색 → 작성기/서버 블록 (chain.md)
     F-->>D: {envelope(블록, book_list_id만), summary, recommendations}
     D->>DB: 메시지·봉투·추천 저장

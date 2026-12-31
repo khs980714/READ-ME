@@ -7,7 +7,9 @@
   pass_terms       있으면 이 항목이 아니라고 보고 다음 항목으로 ("아마존 웹 서비스"는 웹 개발이 아님)
   skip_terms       있으면 이미 구체적인 질문 → 바로 답
   recommend        추천 질문의 처리: ask 되묻기 / group 나눠 보기 / answer 바로 답
-  branches         갈래. strong = 그 갈래에만 쓰는 말, weak = 다른 분야 책에도 나오는 말, topic = 다른 항목을 통째로 씀
+  lead · question · examples · hint   되묻기 문구 (recommend가 ask인 항목만)
+  branches         갈래. strong = 그 갈래에만 쓰는 말, weak = 다른 분야 책에도 나오는 말, topic = 다른 항목을 통째로 씀,
+                   answer = 되묻기 답을 질문에 붙일 때 쓰는 말 (없으면 value)
   followup         갈래별 후속 질문 틀 (그 질문이 다시 넓은 질문이 되지 않게 갈래 말을 넣음)
   exclude_terms · exclude_categories · only_categories · always_terms · books_must_have_term ·
   weak_exclude_terms · common_terms   책을 갈래에 넣을 때 쓰는 조건 (_member)
@@ -17,6 +19,7 @@ import asyncio
 import json
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -35,12 +38,12 @@ CERT_CATEGORY = "자격증"
 BOOKS_CACHE_SEC = 600
 
 
-def _squash(text: str) -> str:
+def squash(text: str) -> str:
     """띄어쓰기와 문장 부호를 뺀 소문자 (C++·C#의 기호는 남김)."""
     return re.sub(r"[^\w+#]+", "", text.lower())
 
 
-_GENERIC = sorted({_squash(w) for w in _DATA["generic_words"]}, key=len, reverse=True)
+_GENERIC = sorted({squash(w) for w in _DATA["generic_words"]}, key=len, reverse=True)
 
 
 def _strip_generic(squashed: str) -> str:
@@ -73,14 +76,14 @@ class Match:
 
 def find_topic(question: str) -> Match | None:
     """질문에 있는 넓은 말. 넓은 말이 없거나 시험 이름이 있으면 None."""
-    rest = _strip_generic(_squash(question))
+    rest = _strip_generic(squash(question))
     if not rest:
         return Match(GENERAL)       # "책 추천해줘", "재밌는 책 있어?"
     if exam_of(question):
         return None
     other = False                   # 다른 항목의 말이 있었는가 (개발 전반은 그럴 때 쓰지 않음)
     for name, t in TOPICS.items():
-        bare = any(not _strip_generic(_squash(question).replace(_squash(b), "")) for b in t.get("bare_terms", []))
+        bare = any(not _strip_generic(squash(question).replace(squash(b), "")) for b in t.get("bare_terms", []))
         if not bare and not _any(question, t["terms"]):
             continue
         if _any(question, t.get("pass_terms", [])):
@@ -107,10 +110,10 @@ _ASKABLE = {"specific_search", "goal_oriented", "level_based"}
 
 def _has_other_subject(question: str, topic: str, keywords: list[str]) -> bool:
     """분석기 키워드 중 넓은 말 말고 질문에 실제로 나온 다른 주제어가 있는가 ("백엔드 API 설계")."""
-    terms = sorted((_squash(t) for t in TOPICS[topic]["terms"]), key=len, reverse=True)
-    q = _squash(question)
+    terms = sorted((squash(t) for t in TOPICS[topic]["terms"]), key=len, reverse=True)
+    q = squash(question)
     for k in keywords:
-        rest = _squash(k)
+        rest = squash(k)
         if rest not in q:
             continue
         for t in terms:
@@ -120,20 +123,35 @@ def _has_other_subject(question: str, topic: str, keywords: list[str]) -> bool:
     return False
 
 
-def decide(question: str, a: QueryAnalysis) -> Decision | None:
-    """넓은 질문이면 어떻게 답할지. 넓지 않거나 이미 구체적이면 None."""
+CLARIFY_MAX = 2     # 한 질문에 되묻는 최대 횟수 (관심 분야 → 사용 언어)
+
+
+def may_ask(question: str) -> bool:
+    """사전에 없는 넓은 질문을 분석기 판단(must_ask)으로 되물어도 되는가. 구체적인 말이 있으면 묻지 않음."""
+    return not (exam_of(question) or find_topic(question) or _any(question, _DATA["tech_terms"]) or _any(question, known_terms()))
+
+
+def decide(question: str, a: QueryAnalysis, asked: Sequence[str] = (), answered: str = "") -> Decision | None:
+    """넓은 질문이면 어떻게 답할지. 넓지 않거나 이미 구체적이면 None.
+
+    asked: 이 질문에 이미 되물은 항목들. answered: 방금 답을 받은 항목 (사전에 없는 답이어도 정해진 것으로 봄).
+    """
     if a.intent not in _GROUPABLE or a.mentioned_books:
         return None
     m = find_topic(question)
     if m is None or m.specific or _has_other_subject(question, m.topic, a.keywords):
         return None
+    if m.topic == answered:
+        return None
     action = TOPICS[m.topic]["recommend"]
     if a.intent == "keyword_search":
         # "백엔드"처럼 넓은 말 하나만 보냈으면 목록이 아니라 추천 질문으로 봄
-        only_term = _squash(question) in {_squash(t) for t in TOPICS[m.topic]["terms"]}
+        only_term = squash(question) in {squash(t) for t in TOPICS[m.topic]["terms"]}
         action = action if only_term else "group"
     elif action == "ask" and a.intent not in _ASKABLE:
         return None
+    if action == "ask" and (m.topic in asked or len(asked) >= CLARIFY_MAX):
+        action = "group"        # 더 물을 수 없음
     return Decision(m.topic, action)
 
 
@@ -229,20 +247,31 @@ def _exam_order(name: str) -> tuple[int, str]:
     return (EXAM_NAMES.index(name) if name in EXAM_NAMES else len(EXAM_NAMES)), name
 
 
-_cache: dict = {"at": float("-inf"), "groups": {}}
+_cache: dict = {"at": float("-inf"), "groups": {}, "books": []}
 _cache_lock = asyncio.Lock()
 
 
-async def group_books(topic: str, level: str | None = None) -> list[Group]:
-    """라운지 책을 갈래별로 나눈 결과 (10분 캐시). level이 있으면 그 수준의 책을 묶음 맨 앞에."""
+async def _load() -> dict:
+    """라운지 책과 갈래별 묶음 (10분 캐시)."""
     async with _cache_lock:
         if time.monotonic() - _cache["at"] >= BOOKS_CACHE_SEC:
             ctx = await fetch_book_context(await active_book_ids(), desc_len=0)
             books, _ = latest_editions(list(ctx.values()))
             # 낱말 비교가 많아(책 × 사전) 이벤트 루프를 막지 않게 스레드에서
             _cache["groups"] = await asyncio.to_thread(lambda: {name: build_groups(name, books) for name in TOPICS})
+            _cache["books"] = books
             _cache["at"] = time.monotonic()
-        groups = _cache["groups"][topic]
+        return _cache
+
+
+async def all_books() -> list[dict]:
+    """비치 중인 모든 책 (이전 판 제외, 소개 없음)."""
+    return (await _load())["books"]
+
+
+async def group_books(topic: str, level: str | None = None) -> list[Group]:
+    """라운지 책을 갈래별로 나눈 결과. level이 있으면 그 수준의 책을 묶음 맨 앞에."""
+    groups = (await _load())["groups"][topic]
     if level:
         groups = [replace(g, books=sorted(g.books, key=lambda b: b.get("difficulty") != level)) for g in groups]
     return groups

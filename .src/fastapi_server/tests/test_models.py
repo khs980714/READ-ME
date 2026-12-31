@@ -163,7 +163,7 @@ class StreamingTest(unittest.TestCase):
         return [json.loads(line) for line in r.text.splitlines()]
 
     def test_stream_endpoint(self):
-        async def ok(message, history, exclude, emit=None):
+        async def ok(message, history, exclude, emit=None, pending=None):
             emit({"type": "stage", "stage": "analyze"})
             return ChatResult(envelope={"intent": "specific_search", "format": "book_cards", "blocks": []},
                               summary="", recommendations=[], meta={})

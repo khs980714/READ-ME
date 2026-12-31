@@ -43,19 +43,18 @@ BOOK_GROUPS_FORMAT = "book_groups"
 
 # 되묻기로 전환할 수 있는 intent (특정 도서를 지목한 질문은 제외)
 _CLARIFIABLE = {"specific_search", "goal_oriented", "level_based"}
-CLARIFY_CONFIDENCE = 0.6
 # "순서대로·뭐부터"라고 물으면 단계형(roadmap)으로 답할 intent (intent 값 자체는 그대로)
 _ORDERABLE = {"goal_oriented", "specific_search", "level_based"}
 
 
 def pick_format(analysis: QueryAnalysis) -> str:
-    """intent + missing_info + confidence → format. 분석기는 format을 직접 고르지 않습니다."""
+    """intent + missing_info + must_ask → format. 분석기는 format을 직접 고르지 않습니다."""
     if analysis.intent in SERVER_FORMATS:
         return SERVER_FORMATS[analysis.intent]
     if (
         analysis.intent in _CLARIFIABLE
         and analysis.missing_info
-        and analysis.confidence < CLARIFY_CONFIDENCE
+        and analysis.must_ask
         and not analysis.is_followup  # 되묻기에 대한 답이면 다시 묻지 않음
     ):
         return "clarify"

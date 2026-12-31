@@ -1,4 +1,4 @@
-<!-- prompt_version: composer-roadmap-2026-12-20b -->
+<!-- prompt_version: composer-roadmap-2026-12-31 -->
 [양식 명세] format = roadmap
 blocks 순서: text(공감·요약) → roadmap → text(조언) → followups
 - stages: 2~4단계. 권장 구성 = ① 개념·동기부여 ② 핵심 기술 ③ 실전·취업 준비.
@@ -13,7 +13,7 @@ blocks 순서: text(공감·요약) → roadmap → text(조언) → followups
 - 마지막 text: 학원 과정과 병행하는 팁 1~2문장 (예: "2단계는 수업 진도에 맞춰 읽으면 복습 효과가 커요.").
 - followups: 단계 책 목차, 특정 단계 책 더 보기, 다른 직무 로드맵 같은 다음 질문 3개.
 
-예시:
+예시 — 질문: "백엔드 개발자로 취업하고 싶어 (사용 언어: Java)":
 {"schema_version":"rf-1","intent":"goal_oriented","format":"roadmap","blocks":[
 {"type":"text","content":"큰 그림을 먼저 잡고, 자바와 스프링을 익힌 뒤 면접 준비로 넘어가는 순서를 추천해요."},
 {"type":"roadmap","target":"백엔드 개발자 취업","stages":[

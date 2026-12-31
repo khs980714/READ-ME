@@ -7,6 +7,7 @@
 import re
 from dataclasses import dataclass, field
 
+from chains import broad
 from chains.editions import latest_editions, strip_edition, year_of
 from chains.keywords import expand_terms, mentions, title_token_groups
 from chains.retriever import (
@@ -21,7 +22,7 @@ from chains.retriever import (
 )
 from chains.toc import match_toc, toc_outline
 from config import settings
-from constants import LEVELS
+from constants import CATEGORIES, LEVELS
 from db import category_book_ids, fetch_book_context, find_by_codes, find_by_title, keyword_search, toc_candidates, vector_search
 from formats.registry import FORMATS
 from llm import get_embeddings
@@ -213,7 +214,7 @@ async def _level(question: str, a: QueryAnalysis, exclude: set[int], limit: int)
 # 단계 검색어에서 주제가 아닌 말 (수준·형식) — 남은 말이 그 단계의 주제어
 _STAGE_GENERIC = re.compile(
     r"^(?:입문|기초|기본|초급|중급|고급|심화|개요|실습|실전|문법|활용|준비|이해|핵심|정리|공부|학습|"
-    r"및|과|와|책|도서|프로젝트|포트폴리오|튜닝|최적화|전략|방법)$"
+    r"및|과|와|책|도서|프로젝트|포트폴리오|튜닝|최적화|전략|방법|실무)$"
 )
 
 
@@ -492,7 +493,9 @@ async def _clarify(question: str, a: QueryAnalysis, limit: int) -> SearchResult:
     ctx = await _with_context(_merge(books), 10)
     # 맛보기 추천은 쉬운 책 위주
     ctx.sort(key=lambda c: LEVELS.index(c["difficulty"]) if c["difficulty"] in LEVELS else 9)
-    return SearchResult(format="clarify", candidates=ctx[:limit])
+    names = list(dict.fromkeys([*(t for t in broad.TOPICS if t != broad.GENERAL), *CATEGORIES]))
+    return SearchResult(format="clarify", candidates=ctx[:limit], notices=[
+        f"clarify.need는 '{a.missing_info[0]}'입니다. options는 라운지에 있는 분야 중에서만 고르세요: {', '.join(names)}"])
 
 
 async def gather_candidates(question: str, a: QueryAnalysis, fmt: str, exclude: set[int]) -> SearchResult:

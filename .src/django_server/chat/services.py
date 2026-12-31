@@ -236,9 +236,12 @@ def _history(session: ChatSession) -> list[dict]:
     return [{"role": m["role"], "content": m["content"][:1000]} for m in reversed(recent)]
 
 
-def _last_recommended_ids(session: ChatSession) -> list[int]:
+def _last_reply(session: ChatSession) -> ChatMessage | None:
+    return session.messages.filter(role=ChatMessage.Role.ASSISTANT).order_by("-created_at", "-id").first()
+
+
+def _recommended_ids(last: ChatMessage | None) -> list[int]:
     """직전 응답에서 추천한 책 — "그거 말고 다른 거"일 때 FastAPI가 제외합니다."""
-    last = session.messages.filter(role=ChatMessage.Role.ASSISTANT).order_by("-created_at", "-id").first()
     if last is None:
         return []
     return list(
@@ -246,12 +249,20 @@ def _last_recommended_ids(session: ChatSession) -> list[int]:
     )
 
 
+def _pending(last: ChatMessage | None) -> dict | None:
+    """직전 응답이 되묻기였으면 그때 남긴 값. 직전 것만 보므로 다른 질문을 하면 자연히 버려짐."""
+    pending = last.blocks.get("pending") if last and isinstance(last.blocks, dict) else None
+    return pending if isinstance(pending, dict) else None
+
+
 def _model_payload(session: ChatSession, text: str) -> dict:
     # 직전 대화는 클라이언트가 아니라 DB에서 읽음 → 조작된 "assistant" 발화를 끼워 넣을 수 없음
+    last = _last_reply(session)
     return {
         "message": text,
         "history": _history(session),
-        "exclude_book_list_ids": _last_recommended_ids(session),
+        "exclude_book_list_ids": _recommended_ids(last),
+        "pending": _pending(last),
     }
 
 

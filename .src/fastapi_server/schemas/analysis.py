@@ -33,6 +33,7 @@ class QueryAnalysis(BaseModel):
     goal: str | None = None
     exam_type: Literal["필기", "실기"] | None = None
     missing_info: list[str] = Field(default_factory=list)
+    must_ask: bool = False                                     # 묻지 않으면 답할 수 없는가 (물을 것은 missing_info[0])
     wants_order: bool = False                                  # 순서를 묻는 질문인가 ("뭐부터", "순서대로")
     stage_queries: list[str] = Field(default_factory=list)     # 단계별 검색어 (쉬운 것부터, 최대 4)
     is_followup: bool = False
@@ -44,6 +45,11 @@ class QueryAnalysis(BaseModel):
     @classmethod
     def _intent(cls, v):
         return v if v in INTENTS else "specific_search"
+
+    @field_validator("must_ask", mode="before")
+    @classmethod
+    def _must_ask(cls, v):
+        return v is True    # 헷갈리는 값은 묻지 않는 쪽으로
 
     @field_validator("level", "exam_type", mode="before")
     @classmethod
@@ -105,3 +111,14 @@ class QueryAnalysis(BaseModel):
             return min(1.0, max(0.0, float(v)))
         except (TypeError, ValueError):
             return 0.5
+
+
+class PendingClarify(BaseModel):
+    """되물은 응답에 남겨 둔 값 (envelope["pending"]) — 다음 메시지에서 Django가 돌려줌. chains/clarify.py"""
+
+    topic: str = Field(default="", max_length=40)       # broad_topics.json의 항목. 분석기 판단으로 되물었으면 ""
+    need: str = Field(min_length=1, max_length=40)
+    asked: list[str] = Field(default_factory=list, max_length=5)
+    question: str = Field(min_length=1, max_length=2500)
+    options: list[str] = Field(default_factory=list, max_length=6)
+    analysis: QueryAnalysis

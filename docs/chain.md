@@ -40,7 +40,7 @@ Django: 봉투 저장(chat_messages.blocks, id만) → 도서 표시 값 채움(
 | `compare` | `comparison` | 작성기 | |
 | `out_of_scope` | `notice` | 서버 | |
 | 넓은 질문 (`broad.decide`가 `group`) | `book_groups` | 서버 | "백엔드 책 있어?" → 갈래별 도서 묶음 (intent 값은 그대로) |
-| (애매함) | `clarify` | 작성기 | 되묻기 |
+| (정보 부족) | `clarify` | 서버 / 작성기 | 되묻기. 사전에 있는 질문은 서버, 분석기의 `must_ask`는 작성기 (§3-1) |
 | `specific_search`·`level_based` + `wants_order` | `roadmap` | 작성기 | "뭐부터·순서대로·로드맵" (되묻기 판단 다음, intent 값은 그대로) |
 
 블록 순서·후보 수는 `formats/registry.py`의 `FORMATS`. 양식을 추가할 때는 `schemas/blocks.py` · `formats/registry.py` · `prompts/composer/formats/*.md` · `static/js/chatbot_blocks.js` 네 곳을 함께 고칩니다.
@@ -61,6 +61,18 @@ Django: 봉투 저장(chat_messages.blocks, id만) → 도서 표시 값 채움(
 - `decide`: `ask`(되묻기) · `group`(갈래별로 나눠 보기) · `answer`(넓지만 바로 답). 목록 질문은 항상 `group`
 - `group_books`: 라운지 책을 갈래에 넣음. **제목만** 비교하고(부제는 잡음이 많음) 제목이 같은 분권은 1종으로 셈. 10분 캐시
 - `group`인데 책이 있는 갈래가 1개 이하면 나누지 않음. `answer`면 작성기에 한 갈래로 몰지 말라는 안내와 후속 질문 후보를 전달
+
+### 3-1. 되묻기와 이어 가기 (chains/clarify.py)
+
+1. **되묻기**: `broad.decide`가 `ask`이면 서버가 사전 문구로 묻고(검색·작성기 없음), 사전에 없으면 분석기의 `must_ask` + `missing_info`로 작성기가 묻습니다. 질문에 기술·시험 이름이나 사전의 넓은 말이 있으면 `must_ask`는 무시합니다 (`broad.may_ask`).
+2. **저장**: 봉투의 `pending`에 원래 질문·분석을 남깁니다. Django는 `ChatMessage.blocks`에 저장했다가 **바로 다음 메시지**에만 되돌려 주고, 화면에는 보내지 않습니다.
+3. **답 확인** (`resolve`): 규칙으로 확실한 것만 판정하고 나머지는 LLM(`prompts/clarify_check.md`)이 `answer`·`unknown`·`new_question`으로 판정합니다.
+   - `answer`: `원래 질문 (사용 언어: Python)`으로 합쳐 다시 분석하고, 의도는 이전 값으로 유지하며 고르지 않은 갈래의 키워드·단계·책을 뺍니다 (`apply_answer`·`rejected_books`)
+   - `unknown`: 다시 묻지 않고 `book_groups`로 갈래별 2권씩
+   - `new_question`: 평소처럼 새로 답함
+4. 같은 대화에서 이미 말한 값이 있으면 묻지 않고 씁니다 (`from_history`). 한 질문에 최대 2번까지만 묻습니다 (`broad.CLARIFY_MAX`).
+
+사전에 항목을 추가할 때 되물으려면 `lead`·`question`·`examples`·`hint`도 넣어야 합니다. 분석기 판단으로 되물은 질문은 `meta.clarify.by = "llm"`으로 남으니, 자주 나오면 사전에 옮겨 적습니다.
 
 ## 4. 프롬프트
 

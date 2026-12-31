@@ -75,10 +75,11 @@
 | **`book_detail`** (신규) | "혼자 공부하는 자바 어떤 책이야?", "D-121 무슨 책?" | `book_detail` | 제목/도서 코드 직접 조회 | ✓ |
 | **`toc_lookup`** (신규) | "코랩 사용법 나오는 책 있어?", "AWS 자격증 책에 Lambda 나와?" | `toc_match` | 목차 장 단위 키워드 매칭 (+벡터 보조) | ✓ |
 | **`compare`** (신규) | "생활코딩 리액트랑 우아한 타입스크립트 뭐가 나아?" | `comparison` | 언급된 도서 직접 조회 | ✓ |
-| **`clarify`** (분석기가 판단) | "개발 공부 시작하려는데 책 추천해줘" | `clarify` | 넓은 벡터 검색 (맛보기용 2~3권) | ✓ |
+| **`clarify`** (사전) | "개발 공부 시작하려는데 책 추천해줘", "백엔드 개발자로 취업하고 싶어" | `clarify` | 없음 (갈래별 책 유무만 확인) | ✗ (서버 생성) |
+| **`clarify`** (분석기 `must_ask`) | "대기업 IT 직군으로 이직하고 싶어" | `clarify` | 넓은 벡터 검색 (맛보기용 2~3권) | ✓ |
 | `out_of_scope` | "오늘 날씨 어때?" | `notice` | 없음 | ✗ (서버 생성) |
 
-> `clarify`는 별도 의도라기보다 **"정보가 부족해 되물어야 함"** 상태다. 분석기의 `missing_info`가 있고 `confidence < 0.6`이면 원래 intent를 유지한 채 `format`만 `clarify`로 바꾼다. (로그 집계는 원래 intent 기준)
+> `clarify`는 별도 의도라기보다 **"정보가 부족해 되물어야 함"** 상태다. 넓은 말 사전이 되묻기로 정했거나 분석기의 `missing_info`와 `must_ask`가 모두 있으면 원래 intent를 유지한 채 `format`만 `clarify`로 바꾼다. (로그 집계는 원래 intent 기준)
 
 **판별 우선순위 (분석기 프롬프트에 그대로 넣음)**
 
@@ -274,6 +275,7 @@ class ClarifyBlock(BaseModel):
     type: Literal["clarify"] = "clarify"
     question: str
     options: conlist(str, min_length=2, max_length=5)
+    need: str = ""; examples: list[str] = []; hint: str = ""
     allow_free_text: bool = True
 
 class NoticeBlock(BaseModel):
@@ -877,7 +879,9 @@ blocks 순서: text → clarify → book_cards(선택)
 }
 ```
 
-**렌더링** — 질문 아래 선택지 칩. 칩을 누르면 `"백엔드(서버) 개발"`이 다음 사용자 메시지로 전송되고, 분석기는 `is_followup=true`로 앞 질문과 합쳐 해석한다.
+**렌더링** — 질문 아래 선택지 칩. 칩을 누르면 `"백엔드(서버) 개발"`이 다음 사용자 메시지로 전송되고, `chains/clarify.py`가 답인지 확인해 원래 질문과 합친다 (`docs/chain.md` §3-1). 답변 예시를 누르면 입력창에 채우기만 한다. 버튼은 마지막 응답일 때만 누를 수 있다.
+
+`need`(필요한 정보 이름)·`examples`·`hint`는 선택 필드라 옛 메시지도 그대로 표시된다.
 
 ---
 

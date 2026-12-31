@@ -3,7 +3,7 @@
    - 서버가 보낸 봉투 {schema_version, intent, format, blocks[]}의 블록 type별로 컴포넌트를 그림
    - 보안: LLM이 쓴 문자열(reason, content 등)은 항상 textContent로만 넣고 innerHTML을 쓰지 않음.
            URL은 서버가 채운 book 객체의 값만 쓰며, 상대 경로·http(s)만 허용
-   - 사용: ReadmeBlocks.render(envelope, container, { onSend(text) })
+   - 사용: ReadmeBlocks.render(envelope, container, { onSend(text), onFill(text) })
    ============================================================ */
 (function () {
   "use strict";
@@ -122,9 +122,14 @@
 
   function renderClarify(b, ctx) {
     const box = el("div", "cb-clarify");
+    if (b.need) box.appendChild(el("p", "cb-clarify-need", "필요한 정보: " + b.need));
     box.appendChild(el("p", "cb-clarify-q", b.question || ""));
-    box.appendChild(chips(b.options, ctx.onSend));
-    if (b.allow_free_text) box.appendChild(el("p", "cb-clarify-hint", "직접 입력해도 돼요."));
+    box.appendChild(chips(b.options, ctx.onSend));                 // 누르면 바로 전송
+    if ((b.examples || []).length) {                               // 누르면 입력창에 채우기만
+      box.appendChild(el("p", "cb-clarify-hint", "이렇게 답해도 돼요"));
+      box.appendChild(chips(b.examples, ctx.onFill, "cb-chips--examples"));
+    }
+    if (b.allow_free_text) box.appendChild(el("p", "cb-clarify-hint", b.hint || "직접 입력해도 돼요."));
     return box;
   }
 

@@ -395,6 +395,10 @@
 .cb-chip:hover { border-color: var(--primary); color: var(--primary); }
 .cb-clarify .cb-chip { border-color: var(--primary); color: var(--primary); }
 .cb-clarify .cb-chip:hover { background: var(--primary); color: #fff; }
+.cb-chip:disabled { opacity: 0.5; cursor: default; pointer-events: none; }
+.cb-clarify .cb-chips--examples .cb-chip { border-style: dashed; border-color: var(--border); color: var(--text-sub); }
+.cb-clarify .cb-chips--examples .cb-chip:hover { background: none; border-color: var(--primary); color: var(--primary); }
+.cb-clarify-need { margin: 0 0 4px; font-size: 0.78rem; font-weight: 600; color: var(--primary); }
 .cb-clarify-q { margin: 0 0 8px; font-weight: 600; }
 .cb-clarify-hint { margin: 6px 0 0; font-size: 0.78rem; color: var(--text-muted); }
 

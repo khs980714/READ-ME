@@ -173,13 +173,15 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 // 요청 (Django가 DB에서 조립)
 { "message": "장고 책 추천해줘",
   "history": [{ "role": "user", "content": "..." }, { "role": "assistant", "content": "..." }],
-  "exclude_book_list_ids": [12, 40] }
+  "exclude_book_list_ids": [12, 40],
+  "pending": null }   // 직전 응답이 되묻기였으면 그 봉투의 pending을 그대로
 // 200
 { "envelope": { "schema_version": "rf-1", "intent": "specific_search", "format": "book_cards", "blocks": [ ... ] },
   "question_type": "specific_search", "format": "book_cards",
   "summary": "대화 기록용 요약", "recommendations": [{ "book_list_id": 12, "score": 0.52, "rank": 1 }], "meta": {} }
 ```
 - 블록에는 `book_list_id`만 들어 있고, 도서 표시 값은 Django가 채웁니다.
+- 되묻기(`clarify`) 응답의 봉투에는 `pending`이 함께 옵니다. Django가 저장했다가 다음 요청에 돌려주며, 형식이 깨져 있으면 무시합니다.
 - 429: LLM 공급자 레이트 리밋 또는 소유자별 제한(`CHAT_RATE_LIMIT`, 키는 `X-Owner-Key`).
 
 #### POST `/embed/book`
