@@ -94,3 +94,12 @@ def book_groups(topic: str, axis: str, groups: list, intent: str, rows: int = GR
             for g in groups]},
         {"type": "followups", "suggestions": [g.followup for g in groups if g.followup][:3] or DEFAULT_FOLLOWUPS},
     ])
+
+
+def clarify(topic: dict, options: list[str], intent: str) -> dict:
+    """사전에 있는 넓은 질문의 되묻기. topic: broad_topics.json의 항목."""
+    return envelope(intent, "clarify", [
+        {"type": "text", "content": topic["lead"]},
+        {"type": "clarify", "need": topic["need"], "question": topic["question"], "options": options,
+         "examples": topic["examples"], "hint": topic["hint"], "allow_free_text": True},
+    ])

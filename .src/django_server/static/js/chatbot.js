@@ -201,7 +201,7 @@
     if (message.envelope && window.ReadmeBlocks) {
       bubble.textContent = "";
       bubble.classList.add("cb-answer");
-      window.ReadmeBlocks.render(message.envelope, bubble, { onSend: submitText });
+      window.ReadmeBlocks.render(message.envelope, bubble, { onSend: submitText, onFill: fillInput });
     } else {
       bubble.textContent = message.content || "";
     }
@@ -214,7 +214,16 @@
       const bubble = appendMessage(m.role, m.content);
       if (m.role === "assistant") fillAssistant(bubble, m);
     });
+    updateClarify();
     scrollToBottom();
+  }
+
+  /** 되묻기 버튼은 마지막 응답일 때만. 지난 되묻기에 답하면 서버가 이전 질문과 이어 주지 못함 */
+  function updateClarify() {
+    const last = messagesEl.querySelector(".cb-msg:last-of-type");
+    messagesEl.querySelectorAll(".cb-clarify button").forEach((btn) => {
+      btn.disabled = pending || !last || !last.contains(btn);
+    });
   }
 
   function scrollToBottom() {
@@ -357,6 +366,7 @@
 
     pending = true;
     updateSendState();
+    updateClarify();
     const bubble = appendMessage("assistant", "");
     bubble.innerHTML = '<span class="cb-typing"><span></span><span></span><span></span></span>';
     scrollToBottom();
@@ -405,6 +415,7 @@
       }
     }
     updateSendState();
+    updateClarify();
     if (res.ok) scrollToMessage(bubble.parentElement);
     else scrollToBottom();
   }
@@ -419,6 +430,15 @@
   function submitText(text) {
     if (pending || !text) return;
     sendMessage(text);
+  }
+
+  // 되묻기 답변 예시 클릭 → 입력창에 채우기만 (고쳐서 보낼 수 있게)
+  function fillInput(text) {
+    if (pending || !text) return;
+    input.value = text;
+    autoResize();
+    updateSendState();
+    input.focus();
   }
 
   function updateSendState() {

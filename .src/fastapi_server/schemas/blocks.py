@@ -192,6 +192,9 @@ class ClarifyBlock(BaseModel):
     type: Literal["clarify"] = "clarify"
     question: Text(100)
     options: Annotated[list[Text(30)], _cap(5), Field(min_length=2)]
+    need: Text(20) = ""                                         # 필요한 정보 이름 ("사용 언어")
+    examples: Annotated[list[Text(50)], _cap(3)] = []
+    hint: Text(60) = ""
     allow_free_text: bool = True
 
 

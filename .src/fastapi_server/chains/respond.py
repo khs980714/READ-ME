@@ -9,13 +9,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from chains.composer import PROMPT_VERSIONS, compose
-from chains.query_analyzer import ANALYZER_PROMPT_VERSION, analyze_question
+from chains.query_analyzer import ANALYZER_PROMPT_VERSION, analyze_question, is_list_question
 from chains.search import SearchResult, book_toc, book_toc_target, gather_candidates, topic_terms, wants_full_toc
 from chains.toc import match_toc, toc_tree
 from chains.trace import Trace, error_text
-from chains import broad, server_blocks
-from chains.keywords import normalize_question
+from chains import broad, clarify, server_blocks
+from chains.keywords import mentions, normalize_question
 from formats.registry import BOOK_GROUPS_FORMAT, FORMATS, pick_format
+from schemas.analysis import PendingClarify
 import usage
 
 RECOMMENDATION_LIMIT = 10
@@ -87,10 +88,44 @@ def _summary(envelope: dict, titles: dict[int, str]) -> str:
     return "\n".join(p for p in parts if p)[:1500]
 
 
+async def _resolve(message: str, history: list[dict], pending: PendingClarify | None, trace: Trace) -> clarify.Resolution | None:
+    """되묻기에 대한 답(또는 앞 대화에서 이미 말한 답)이면 그 결과. 새 질문이면 None."""
+    if pending:
+        with trace.node("resolve", "analyzer") as node:
+            found = await clarify.resolve(message, pending)
+            node["output"] = {"result": found.result, "values": found.values, "by": found.by, "question": found.question}
+            if found.by == "rule":
+                node.update(provider="", model="")
+        if found.result != "new_question":
+            return found
+    if is_list_question(message):       # 목록은 되묻지 않고 나눠 보여줌
+        return None
+    if found := clarify.from_history(message, history):
+        with trace.node("resolve") as node:
+            node["output"] = {"result": found.result, "values": found.values, "by": found.by, "question": found.question}
+    return found
+
+
+async def _values_without_books(resolved: clarify.Resolution, candidates: list[dict]) -> list[str]:
+    """답한 값 중 이 주제의 책이 없는 것 ("C++"). 사전에 없는 값("Scala")은 찾은 책 제목에 나오는지로 봄."""
+    if resolved.topic not in broad.TOPICS:
+        return []
+    have = {g.value for g in await broad.group_books(resolved.topic)}
+    known = {b.get("answer") or b["value"]: b["value"] for b in broad.TOPICS[resolved.topic]["branches"]}
+    out = []
+    for v in resolved.values:
+        value = known.get(v.split("/")[0])
+        if value not in have if value else not any(mentions(c["title"], v) for c in candidates):
+            out.append(v)
+    return out
+
+
 async def respond(message: str, history: list[dict], exclude_ids: list[int],
-                  emit: Callable[[dict], None] | None = None, trace: Trace | None = None) -> ChatResult:
+                  emit: Callable[[dict], None] | None = None, trace: Trace | None = None,
+                  pending: PendingClarify | None = None) -> ChatResult:
     """emit이 있으면(스트리밍) 진행 단계 {"type": "stage"}와 답변 첫 문단 {"type": "text"}를 만들어지는 대로 넘김.
 
+    pending: 직전 응답이 되묻기였으면 그때 남긴 값 → 이번 메시지가 그 답인지 확인해 이전 질문을 이어 감.
     trace를 주면 거친 노드와 노드별 결과가 담김 (중간에 예외가 나도 그때까지의 기록이 남음).
     """
     trace = trace or Trace()
@@ -99,10 +134,25 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int],
     stage("analyze")
     t0 = time.perf_counter()
     llm_usage = usage.start()
-    question = normalize_question(message.strip())
-    with trace.node("analyze", "analyzer") as node:
-        analysis = await analyze_question(question, history, lambda exc: node.update(error=error_text(exc)))
-        node["output"] = analysis.model_dump()
+    raw_question = message.strip()
+    resolved = await _resolve(raw_question, history, pending, trace)
+    prev = pending.analysis if pending and resolved and resolved.by != "history" else None
+    asked: list[str] = pending.asked if prev else []
+    if resolved:
+        raw_question = resolved.question
+        if prev:
+            history = history[:-2]      # 원래 질문과 되묻기는 합친 질문에 이미 들어 있음
+    question = normalize_question(raw_question)
+    undecided = resolved.topic if resolved and resolved.result == "unknown" else ""
+    if undecided:       # 못 정했으면 다시 분석하지 않고 갈래별로 나눠 보여줌
+        analysis = prev
+    else:
+        with trace.node("analyze", "analyzer") as node:
+            analysis = await analyze_question(question, history, lambda exc: node.update(error=error_text(exc)))
+            if resolved:
+                analysis = clarify.apply_answer(analysis, resolved, prev)
+            analysis.must_ask = analysis.must_ask and broad.may_ask(question)
+            node["output"] = analysis.model_dump()
     t_analyze = time.perf_counter()
 
     intent = analysis.intent
@@ -113,6 +163,8 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int],
         "prompt_version": {"analyzer": ANALYZER_PROMPT_VERSION},
         "excluded_ids": sorted(exclude),
     }
+    if resolved:
+        meta["clarify"] = resolved.record
     titles: dict[int, str] = {}
     scores: dict[int, float] = {}
 
@@ -121,21 +173,34 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int],
     #  - "○○에 클래스 나와?" (toc_lookup + 책 지목) → 그 책 목차에서만 찾고, 찾은 장을 펼쳐 강조
     toc_target, other_editions = None, []
     groups: list[broad.Group] = []      # 넓은 질문을 갈래별로 나눠 보여줄 때만
+    options: list[str] = []             # 되물을 때만 (라운지에 책이 있는 갈래)
     full_toc = wants_full_toc(question)
     with trace.node("route") as node:
         fmt = pick_format(analysis)
         if intent != "out_of_scope" and (full_toc or (intent == "toc_lookup" and (analysis.mentioned_books or "목차" in question))):
             toc_target, other_editions = await book_toc_target(question, analysis)
         node["output"] = {"format": fmt if toc_target is None else "toc_full"}
-        wide = broad.decide(question, analysis) if toc_target is None else None
+        if undecided:
+            wide = broad.Decision(undecided, "group")
+        elif toc_target is None:
+            wide = broad.decide(question, analysis, asked, resolved.topic if resolved else "")
+        else:
+            wide = None
         if wide:
             node["output"]["broad"] = {"topic": wide.topic, "action": wide.action}
-            if wide.action == "group":
-                groups = await broad.group_books(wide.topic, analysis.level)
-                if broad.branch_count(groups) < 2:      # 나눠도 답이 달라지지 않음 → 평소처럼
-                    groups = []
+            if wide.action in ("ask", "group"):
+                found = await broad.group_books(wide.topic, analysis.level)
+                if broad.branch_count(found) < 2:      # 묻거나 나눠도 답이 달라지지 않음 → 평소처럼
+                    fmt = pick_format(analysis.model_copy(update={"must_ask": False}))
+                elif wide.action == "group":
+                    groups, fmt = found, BOOK_GROUPS_FORMAT
                 else:
-                    fmt = node["output"]["format"] = BOOK_GROUPS_FORMAT
+                    options = [g.label for g in found if g.value != broad.COMMON][:4] + [clarify.UNKNOWN_OPTION]
+                    fmt = "clarify"
+            elif fmt == "clarify":      # 사전이 분석기 판단보다 우선
+                fmt = pick_format(analysis.model_copy(update={"must_ask": False}))
+            if toc_target is None:
+                node["output"]["format"] = fmt
 
     if intent == "out_of_scope":
         with trace.node("server"):
@@ -154,16 +219,28 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int],
         titles = {toc_target: name}
         scores = {toc_target: 1.0}
         res = None
+    elif options:
+        topic = broad.TOPICS[wide.topic]
+        with trace.node("server"):
+            envelope = server_blocks.clarify(topic, options, intent)
+        envelope["pending"] = clarify.make_pending(wide.topic, topic["need"], [*asked, wide.topic], raw_question, options, analysis)
+        meta["clarify"] = {"topic": wide.topic, "result": "ask", "values": [], "by": "dict"}
+        res = None
     elif groups:
         with trace.node("server"):
-            envelope = server_blocks.book_groups(wide.topic, broad.TOPICS[wide.topic]["need"], groups, intent)
+            need = broad.TOPICS[wide.topic]["need"]
+            envelope = server_blocks.book_groups(wide.topic, need, groups, intent, **(
+                {"rows": 2, "lead": f"아직 정하지 않았다면 {need}별 첫 책을 비교해 보세요."} if undecided else {}))
         titles = {b["book_list_id"]: b["title"] for g in groups for b in g.books}
         res = None
     else:
         stage("search")
         with trace.node("search", "embedding") as node:
-            res: SearchResult | None = await gather_candidates(question, analysis, fmt, exclude)
+            unwanted = clarify.rejected_books(resolved, await broad.all_books()) if resolved and resolved.answered else set()
+            res: SearchResult | None = await gather_candidates(question, analysis, fmt, exclude | unwanted)
             fmt = res.format
+            if resolved and resolved.answered:
+                res.notices += clarify.answer_notice(resolved, await _values_without_books(resolved, res.candidates))
             node["output"] = {
                 "format": fmt, "notices": res.notices,
                 "books": [{"book_list_id": i} for i in res.table_ids] or [
@@ -193,6 +270,10 @@ async def respond(message: str, history: list[dict], exclude_ids: list[int],
                 "dropped_ids": out.dropped_ids, "dropped_blocks": out.dropped_blocks,
                 "errors": out.errors,
             })
+            if ask := next((b for b in envelope["blocks"] if b["type"] == "clarify"), None):   # 분석기 판단으로 되물음
+                need = ask["need"] = ask.get("need") or analysis.missing_info[0][:20]
+                envelope["pending"] = clarify.make_pending("", need, [*asked, ""], raw_question, ask["options"], analysis)
+                meta["clarify"] = {"topic": "", "result": "ask", "values": [], "by": "llm"}
             if res.clarify_options and fmt == "book_detail":
                 envelope["blocks"].insert(len(envelope["blocks"]) - 1 if envelope["blocks"][-1]["type"] == "followups" else len(envelope["blocks"]), {
                     "type": "notice", "level": "info",

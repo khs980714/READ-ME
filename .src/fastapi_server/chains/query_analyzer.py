@@ -43,11 +43,16 @@ def _format_history(history: list[dict], limit: int = 4) -> str:
     return "\n".join(lines) if lines else "(없음)"
 
 
+def is_list_question(question: str) -> bool:
+    """"있어?", "목록"처럼 무엇이 있는지만 묻는 질문인가 (LLM 없이 판단할 때)."""
+    return bool(_LIST_RE.search(question))
+
+
 def fallback_analysis(question: str) -> QueryAnalysis:
     """LLM 없이 만드는 최소 분석 (분석기 장애 대비)."""
     if BOOK_CODE_RE.search(question):
         return QueryAnalysis(intent="book_detail", mentioned_books=[m.group(1) for m in BOOK_CODE_RE.finditer(question)])
-    if _LIST_RE.search(question):
+    if is_list_question(question):
         return QueryAnalysis(intent="keyword_search")
     level = next((v for k, v in _LEVEL_WORDS.items() if k in question), None)
     if level:

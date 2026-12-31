@@ -5,6 +5,8 @@
                                           └→ search(도서 검색) ┬→ server(서버 응답)
                                                                └→ compose(답변 작성)
 
+직전 응답이 되묻기였으면 맨 앞에 resolve(되묻기 답 확인)가 있고, 답이 "모르겠어요"면 analyze를 건너뜁니다.
+
 개발자 페이지의 "전체 흐름" 벤치마크가 씁니다 (routers/models.py POST /models/flow).
 노드를 추가하면 Django devtools/benchmark.py 의 NODES 에도 이름을 넣어야 합니다.
 """

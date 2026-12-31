@@ -192,12 +192,14 @@ class TocChaptersTest(unittest.TestCase):
 class FormatTest(unittest.TestCase):
     def test_clarify_switch(self):
         a = QueryAnalysis(intent="specific_search", missing_info=["관심 분야"], confidence=0.4)
+        self.assertEqual(pick_format(a), "book_cards")      # 확신도가 낮다고 되묻지는 않음
+        a.must_ask = True
         self.assertEqual(pick_format(a), "clarify")
         a.is_followup = True
         self.assertEqual(pick_format(a), "book_cards")
 
     def test_book_detail_never_clarifies(self):
-        a = QueryAnalysis(intent="book_detail", missing_info=["x"], confidence=0.1)
+        a = QueryAnalysis(intent="book_detail", missing_info=["x"], must_ask=True, confidence=0.1)
         self.assertEqual(pick_format(a), "book_detail")
 
     def test_book_table_more_ids_cover_all_matches(self):
@@ -219,7 +221,7 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(pick_format(QueryAnalysis(intent="career_certification", wants_order=True)), "cert_kit")
         self.assertEqual(pick_format(QueryAnalysis(intent="keyword_search", wants_order=True)), "book_table")
         # 되묻기 판단이 먼저
-        a = QueryAnalysis(intent="specific_search", wants_order=True, missing_info=["관심 분야"], confidence=0.3)
+        a = QueryAnalysis(intent="specific_search", wants_order=True, missing_info=["관심 분야"], must_ask=True)
         self.assertEqual(pick_format(a), "clarify")
 
     def test_order_regex(self):

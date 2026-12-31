@@ -67,6 +67,29 @@ class ChatApiTest(TestCase):
         })
 
     @mock.patch("config.model_server.httpx.post")
+    def test_clarify_pending_goes_back_to_model_but_not_to_browser(self, post):
+        pending = {"topic": "백엔드", "need": "사용 언어", "asked": ["백엔드"], "question": "백엔드 취업",
+                   "options": ["Java · Spring", "아직 모르겠어요"], "analysis": {"intent": "goal_oriented"}}
+        env = {"schema_version": "rf-1", "intent": "goal_oriented", "format": "clarify", "pending": pending, "blocks": [
+            {"type": "text", "content": "언어마다 달라요."},
+            {"type": "clarify", "need": "사용 언어", "question": "어떤 언어요?", "options": pending["options"],
+             "examples": ["자바로 할래요"], "hint": "직접 입력", "allow_free_text": True}]}
+        post.return_value = _response({"envelope": env, "question_type": "goal_oriented", "format": "clarify",
+                                       "summary": "어떤 언어요?", "recommendations": [], "meta": {}})
+        res = self._send("백엔드 취업")
+        self.assertIsNone(post.call_args.kwargs["json"]["pending"])
+        self.assertNotIn("pending", res.json()["reply"]["envelope"])
+        self.assertEqual(res.json()["reply"]["envelope"]["blocks"][1]["need"], "사용 언어")
+        self.assertNotIn("pending", self.client.get(f"/chat/api/sessions/{self.sid}/").content.decode())
+        # 바로 다음 메시지에만 이어짐
+        post.return_value = self._ok(self.bl1.pk)
+        self._send("파이썬이요")
+        self.assertEqual(post.call_args.kwargs["json"]["pending"], pending)
+        self.assertEqual(ChatMessage.objects.filter(role="user").order_by("-id").first().content, "파이썬이요")
+        self._send("다른 책")
+        self.assertIsNone(post.call_args.kwargs["json"]["pending"])
+
+    @mock.patch("config.model_server.httpx.post")
     def test_success_saves_messages_and_enriches_blocks(self, post):
         post.return_value = self._ok(self.bl1.pk, 99999)
         res = self._send()

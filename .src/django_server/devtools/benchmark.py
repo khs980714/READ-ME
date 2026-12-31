@@ -44,7 +44,7 @@ METRICS = {
 # 전체 흐름에서 모델을 고를 수 있는 역할
 FLOW_ROLES = (Role.ANALYZER, Role.ANSWER, Role.EMBEDDING)
 # FastAPI chains/trace.py 의 노드
-NODES = {"analyze": "질문 분석", "route": "경로 선택", "search": "도서 검색", "toc": "목차 조회",
+NODES = {"resolve": "되묻기 답 확인", "analyze": "질문 분석", "route": "경로 선택", "search": "도서 검색", "toc": "목차 조회",
          "server": "서버 응답", "compose": "답변 작성"}
 # FastAPI formats/registry.py 의 응답 양식
 FORMATS = {"book_cards": "도서 추천", "book_table": "도서 목록", "book_groups": "갈래별 도서", "level_ladder": "난이도별 추천", "roadmap": "로드맵",
