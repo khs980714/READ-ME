@@ -11,7 +11,7 @@ from chains import broad
 from chains.concepts import concept_terms
 from chains.editions import latest_editions, strip_edition, year_of
 from chains.keywords import expand_terms, mentions, title_token_groups
-from chains.ranking import core_terms
+from chains.ranking import core_terms, topic_keywords
 from chains.retriever import (
     THRESHOLD_MAP,
     extract_exam_type,
@@ -116,6 +116,36 @@ async def _title_books(terms: list[str], skip: set[int] = frozenset()) -> list[d
     return [ctx[i] for i in ids if i in ctx and any(_mentions(ctx[i], t, description=False) for t in terms)]
 
 
+async def _topic_books(keywords: list[str]) -> list[dict]:
+    """질문 주제가 제목에 있는 책 (최신판만). 키워드가 여럿이면 책이 가장 적은(= 가장 구체적인) 키워드 기준.
+
+    부제는 보지 않음: 부제에 여러 기술을 늘어놓은 책이 많아 "JavaScript"에 코틀린 책이 섞임.
+    """
+    found = []
+    for k in topic_keywords(keywords)[:3]:
+        terms = expand_terms([k])[:4]
+        books = [b for b in await _title_books(terms) if any(mentions(b["title"], t) for t in terms)]
+        if books:
+            found.append(latest_editions(books)[0])
+    return min(found, key=len, default=[])
+
+
+async def _fill(books: list[dict], titled: list[dict], emb: list[float], exclude: set[int], limit: int) -> list[dict]:
+    """후보가 limit보다 적으면, 제목이 맞는데 유사도 기준에 못 미친 책을 유사도순으로 뒤에 채움.
+
+    『Do it! 점프 투 장고』처럼 소개글이 기술보다 입문·후기 위주면 "장고 책 추천"에도 기준(0.34)을 못 넘음.
+    제목만 맞고 질문과는 먼 책("자바 문법 처음" → 이펙티브 자바)이 섞이지 않게 RELAXED_THRESHOLD는 넘어야 함.
+    이미 찾은 책의 순서와 점수는 바꾸지 않음.
+    """
+    have = {b["book_list_id"] for b in books}
+    room = limit - len(have - exclude)
+    left = {b["book_list_id"] for b in titled} - have - exclude
+    if room <= 0 or not left:
+        return books
+    ranked = await vector_search(emb, RELAXED_THRESHOLD, RANK_ALL, None, False, None)
+    return books + [b for b in ranked if b["book_list_id"] in left][:room]
+
+
 async def _keyword_table(question: str, a: QueryAnalysis) -> SearchResult:
     keyword = a.keywords[0] if a.keywords else extract_search_keyword(question)
     found = await _title_books(expand_terms([keyword])[:4])
@@ -165,12 +195,14 @@ async def _relaxed(question: str, a: QueryAnalysis, difficulty: str | None, excl
 
 async def _specific(question: str, a: QueryAnalysis, exclude: set[int], limit: int) -> SearchResult:
     th = THRESHOLD_MAP["specific_search"]
-    books = await _vector(_query_text(question, a), th, limit + len(exclude))
+    emb = await get_embeddings(_query_text(question, a), input_type="query")
+    books = await _vector("", th, limit + len(exclude), embedding=emb)
     notices: list[str] = []
     if not _merge(books, exclude=exclude):
         books = await _relaxed(question, a, None, exclude, limit)
         if books:
             notices.append(RELAXED_NOTICE)
+    books = await _fill(books, await _topic_books(a.keywords), emb, exclude, limit)
     return SearchResult(format="book_cards", candidates=await _with_context(_merge(books, exclude=exclude), limit),
                         notices=notices)
 
@@ -193,13 +225,16 @@ async def _level(question: str, a: QueryAnalysis, exclude: set[int], limit: int)
         if not _merge(books, exclude=exclude):
             books = await _relaxed(question, a, None, exclude, limit)
             notices = [RELAXED_NOTICE] if books else []
+        books = await _fill(books, await _topic_books(a.keywords), emb, exclude, limit)
         return SearchResult(format="level_ladder", candidates=await _with_context(_merge(books, exclude=exclude), limit),
                             notices=notices)
 
     per = max(3, limit // len(levels))
     groups, missing = [], []
+    titled = await _topic_books(a.keywords)
     for lv in levels:
         found = await _vector("", th, per, difficulty=lv, embedding=emb)
+        found = await _fill(found, [b for b in titled if b.get("difficulty") == lv], emb, exclude, per)
         if not [b for b in found if b["book_list_id"] not in exclude]:
             missing.append(lv)
         groups.append(found)
@@ -323,8 +358,10 @@ async def _cert(question: str, a: QueryAnalysis, exclude: set[int], limit: int) 
         books = await _vector("", th, limit, is_cert=True, embedding=emb)
     if exam:
         books = filter_by_exam(exam, books)
-        if not books:       # 다른 시험 책만 상위에 온 것일 수 있어 전체에서 한 번 더 찾아본 뒤 없다고 판단
-            books = [b for b in await _vector("", -1.0, RANK_ALL, embedding=emb) if exam_of(b["title"]) == exam][:limit]
+        # 다른 시험 책이 상위를 차지해 잘렸거나 기준에 못 미친 그 시험 책까지 모두 담음 (그래도 없으면 없다고 안내)
+        have = {b["book_list_id"] for b in books}
+        books += [b for b in await _vector("", -1.0, RANK_ALL, embedding=emb)
+                  if exam_of(b["title"]) == exam and b["book_list_id"] not in have][:max(0, limit - len(books))]
         if not books:
             return await _no_exam_books(exam, emb, exclude, limit)
     exam_type = a.exam_type or extract_exam_type(text)
