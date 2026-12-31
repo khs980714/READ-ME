@@ -32,6 +32,7 @@ from schemas.analysis import QueryAnalysis
 
 _DATA = json.loads((Path(__file__).parent / "broad_topics.json").read_text(encoding="utf-8"))
 TOPICS: dict[str, dict] = {name: _DATA["topics"][name] for name in _DATA["order"]}
+ALL_TERMS = {w for t in TOPICS.values() for w in t["terms"]}
 GENERAL = "개발 전반"
 COMMON = "공통"
 CERT_CATEGORY = "자격증"

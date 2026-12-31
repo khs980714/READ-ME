@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from chains.composer import PROMPT_VERSIONS, compose
-from chains.query_analyzer import ANALYZER_PROMPT_VERSION, analyze_question, is_list_question
+from chains.query_analyzer import ANALYZER_PROMPT_VERSION, analyze_question, is_list_question, is_plain_find
 from chains.search import SearchResult, book_toc, book_toc_target, gather_candidates, topic_terms, wants_full_toc
 from chains.toc import match_toc, toc_tree
 from chains.trace import Trace, error_text
@@ -98,7 +98,7 @@ async def _resolve(message: str, history: list[dict], pending: PendingClarify | 
                 node.update(provider="", model="")
         if found.result != "new_question":
             return found
-    if is_list_question(message):       # 목록은 되묻지 않고 나눠 보여줌
+    if is_list_question(message) or is_plain_find(message, broad.ALL_TERMS):       # 목록은 되묻지 않고 나눠 보여줌
         return None
     if found := clarify.from_history(message, history):
         with trace.node("resolve") as node:

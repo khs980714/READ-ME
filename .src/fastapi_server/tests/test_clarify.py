@@ -11,7 +11,8 @@ from tests.test_broad import BuiltinSynonyms
 
 from chains import broad, clarify, respond as respond_module
 from chains.keywords import normalize_question
-from chains.query_analyzer import fallback_analysis
+from chains.query_analyzer import _complete, fallback_analysis, is_plain_find
+from chains.retriever import extract_search_keyword
 from chains.search import SearchResult
 from chains.trace import Trace
 from routers.chat import RespondRequest
@@ -138,6 +139,12 @@ class FlowTest(BuiltinSynonyms):
             out = asyncio.run(respond_module.respond(message, list(history), [], trace=trace, pending=p))
         return out, [n["node"] for n in trace.nodes]
 
+    def test_find_broad_topic_is_not_continued_from_history(self):
+        """"백엔드 책 찾아줘"는 목록 질문 → 앞에서 파이썬이라고 했어도 추천 질문으로 이어 붙이지 않음."""
+        history = [{"role": "user", "content": "파이썬으로 공부하고 있어"}, {"role": "assistant", "content": "네"}]
+        _, nodes = self.run_respond("백엔드 책 찾아줘", history)
+        self.assertNotIn("resolve", nodes)
+
     def test_ask_then_answer(self):
         out, nodes = self.run_respond(QUESTION)
         env = out.envelope
@@ -186,3 +193,25 @@ class FlowTest(BuiltinSynonyms):
     def test_broken_pending_is_ignored(self):
         for bad in ({"topic": 1}, "x", {"analysis": {}}, []):
             self.assertIsNone(RespondRequest(message="x", pending=bad).pending)
+
+
+class PlainFindTest(unittest.TestCase):
+    """"○○ 책 찾아줘"는 직전 대화와 상관없이 항상 목록 조회."""
+
+    def intent(self, question, intent="specific_search", keywords=("Django",)):
+        return _complete(QueryAnalysis(intent=intent, keywords=list(keywords)), question).intent
+
+    def test_list(self):
+        for q in ("DJANGO 책 찾아줘", "DJANGO 책 찾아줘.", "장고 도서 찾아줘", "장고 관련 책 좀 찾아주세요", "장고에 대한 책을 찾아봐줘", "장고 책들 다 찾아줘요"):
+            self.assertEqual(self.intent(q), "keyword_search", q)
+
+    def test_with_condition_stays(self):
+        for q in ("입문자용 장고 책 찾아줘", "실습 위주 장고 책 찾아줘", "파이썬 장고 책 찾아줘", "장고 책 추천해줘", "장고 배포 책 찾아줘"):
+            self.assertEqual(self.intent(q), "specific_search", q)
+        self.assertEqual(self.intent("장고 책 찾아줘", "level_based"), "level_based")
+
+    def test_without_llm(self):
+        self.assertEqual(fallback_analysis("장고 책 찾아줘").intent, "specific_search")
+        self.assertEqual(_complete(fallback_analysis("장고 책 찾아줘"), "장고 책 찾아줘").intent, "keyword_search")
+        self.assertEqual(extract_search_keyword("장고 책 찾아줘"), "장고")
+        self.assertFalse(is_plain_find("책 찾아줘", ["장고"]))

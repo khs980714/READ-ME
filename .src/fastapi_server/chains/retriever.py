@@ -85,8 +85,8 @@ def filter_by_exam_type(exam_type: str, books: list[dict]) -> list[dict]:
 # 조회 의도 질문에서 기술·주제 키워드를 추출하기 위한 패턴 목록
 # 우선순위 순으로 적용 (앞 패턴이 먼저 매칭)
 _KEYWORD_EXTRACT_PATTERNS = [
-    # "AWS 도서 조회해줘" / "파이썬 책 있어?" 형태
-    re.compile(r'^(.+?)\s+(?:도서|책)\s*(?:조회|목록|있어|있나|보여|알려)', re.IGNORECASE),
+    # "AWS 도서 조회해줘" / "파이썬 책 있어?" / "장고 책 찾아줘" 형태
+    re.compile(r'^(.+?)\s+(?:도서|책)(?:을|를)?\s*(?:좀\s*)?(?:조회|목록|있어|있나|보여|알려|찾아|검색)', re.IGNORECASE),
     # "AWS 관련 도서" / "파이썬 관련 책"
     re.compile(r'^(.+?)\s+관련\s+(?:도서|책)', re.IGNORECASE),
     # "AWS에 대한 도서" / "파이썬에 관한 책"
