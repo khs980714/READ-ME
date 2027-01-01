@@ -329,7 +329,8 @@ window.Eval = (function () {
     };
     return run;
   }
-  finished.push(() => { const view = current && views[current.name]; if (view && view.refresh) view.refresh(); });
+  function refreshView() { const view = current && views[current.name]; if (view && view.refresh) view.refresh(); }
+  finished.push(refreshView);
   /** 저장이 끝나기를 기다림 (점수는 서버가 저장된 정답으로 계산하므로) */
   const settle = () => Promise.all([...savers.values()].filter((s) => s.busy || s.pending).map((s) => new Promise((r) => s.waiters.push(r))));
   /** 목록 화면에서 본 순서의 이전·다음 질문 (없으면 null) */
@@ -374,6 +375,7 @@ window.Eval = (function () {
       keepPicked();
     } catch (e) { store.catalogError = e.message; }
     if (picker) picker.draw();
+    refreshView();      // "이전 프롬프트" 표시는 목록의 프롬프트 버전이 있어야 함
   }
   async function boot() {
     loadCatalog();
