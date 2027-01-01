@@ -86,6 +86,11 @@ def tally(grades: Iterable[dict[str, dict]]) -> dict[str, tuple[int, int]]:
 
 # ── 임베딩 검색 ───────────────────────────────────────────────
 
+def ranking_of(output: dict, searchable: set[int], by: str) -> list[int]:
+    """저장된 도서 순서. 실행한 뒤 검색 대상에서 빠진 도서(비활성, 지움)는 뺌."""
+    return [i for i in (output["rules"] if by == "rules" else (pk for pk, _ in output["ranked"])) if i in searchable]
+
+
 def score_ranking(case, result, answer_ids: set[int], searchable: set[int], by: str = "vector") -> dict | None:
     """질문 하나의 정답 비율 {found, until, ratio, threshold, skipped}. 미평가면 None.
 
@@ -100,7 +105,7 @@ def score_ranking(case, result, answer_ids: set[int], searchable: set[int], by: 
     relevant = answer_ids & searchable
     if not relevant:
         return None
-    ranked = list(sims) if by == "vector" else result.output["rules"]
+    ranked = ranking_of(result.output, searchable, by)
     c = coverage(ranked, relevant)
     return {**c, "threshold": sims[ranked[c["until"] - 1]] if by == "vector" else None,
             "skipped": len(answer_ids - relevant)}

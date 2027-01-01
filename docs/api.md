@@ -162,6 +162,7 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 | POST `/dev/api/eval/cases/bulk/` | 스프레드시트에서 복사한 표로 여러 질문 추가 `{text, columns}` → `{added, problems: [{line, input, reason}]}` |
 | GET `/dev/api/eval/books/` | 정답으로 고를 수 있는 도서 (종 단위). `?q=`면 동의어까지 찾은 `ids`만 |
 | GET `/dev/api/eval/analysis/` · `…/<id>/` | 질문 분석 결과: 모델 비교 `models`, 질문별 `cases` (`?run=`이면 그 모델만) · 질문 하나의 모든 응답 `rows`와 정답 밖 값 `extras`. 저장된 응답을 지금 정답으로 채점 |
+| GET `/dev/api/eval/embedding/` · `…/<id>/` | 임베딩 결과: 모델 비교와 질문별 비율 · 질문 하나의 모델별 조회 순위. `?by=vector`(임베딩만) 또는 `rules`(규칙 적용). 목록의 `strip`은 순위마다 1 = 정답, 0 = 섞인 도서 |
 | PATCH `/dev/api/eval/settings/` | 채점할 항목과 방식 `{columns, rules: {항목: "all" 또는 "any"}}` |
 | POST `/dev/api/eval/runs/` | 평가 시작(202) `{analyzers, embeddings: [{provider, model}], reps}`. 분석 호출이 300건을 넘으면 409와 `confirm: {calls, seconds}` → `confirmed: true`로 다시 보냄 |
 | POST `/dev/api/eval/runs/<id>/stop/` · `…/resume/` | 중지 · 이어서 실행 (받은 응답은 다시 요청하지 않음) |
