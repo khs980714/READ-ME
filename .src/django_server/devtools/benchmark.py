@@ -43,6 +43,8 @@ METRICS = {
     Role.ANSWER: [("accuracy", "통과율", "pct"), ("ms", "1건 중앙값", "ms"), ("p90_ms", "p90", "ms"), ("errors", "오류", "int")],
 }
 
+# 모델 벤치마크 탭의 분야 (모델 평가 eval* 는 별도 화면이라 빠짐)
+AREAS = [a for a in Area if a in METRICS]
 
 # 전체 흐름에서 모델을 고를 수 있는 역할
 FLOW_ROLES = (Role.ANALYZER, Role.ANSWER, Role.EMBEDDING)

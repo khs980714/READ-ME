@@ -51,7 +51,7 @@ def index(request):
     return render(request, "devtools/index.html", {"config": {
         "roles": [{"id": r.value, "label": r.label, "kind": "embedding" if r == Role.EMBEDDING else "llm"} for r in Role],
         "areas": [{"id": a.value, "label": a.label,
-                   "metrics": [{"key": k, "label": label, "format": f} for k, label, f in benchmark.METRICS[a]]} for a in Area],
+                   "metrics": [{"key": k, "label": label, "format": f} for k, label, f in benchmark.METRICS[a]]} for a in benchmark.AREAS],
         "flow_roles": [r.value for r in benchmark.FLOW_ROLES],
         "nodes": benchmark.NODES,
         "formats": [{"id": v, "label": label} for v, label in benchmark.FORMATS.items()],
@@ -191,7 +191,7 @@ def _start_flow(data: dict) -> JsonResponse:
 @admin_api
 def api_benchmark(request):
     role = request.GET.get("role") or request.json.get("role")
-    if role not in Area.values:
+    if role not in benchmark.AREAS:
         return _error("알 수 없는 모델 종류입니다.")
     if request.method == "POST":
         if role == Area.FLOW:
@@ -284,7 +284,7 @@ def _save_case(case: BenchmarkCase, data: dict) -> JsonResponse:
 @admin_api
 def api_cases(request):
     role = request.GET.get("role") or request.json.get("role")
-    if role not in Area.values:
+    if role not in benchmark.AREAS:
         return _error("알 수 없는 모델 종류입니다.")
     if request.method == "POST":
         return _save_case(BenchmarkCase(role=role), request.json)
