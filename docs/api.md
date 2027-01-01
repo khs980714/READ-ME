@@ -157,6 +157,11 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 | GET `/dev/api/benchmark/books/` | 문항의 정답으로 고를 수 있는 도서 `{books: [{codes, title, author, difficulty, thumbnail}]}` |
 | GET·POST `/dev/api/benchmark/cases/` | 문항 목록 / 추가 `{role, input, expected}` |
 | PATCH·DELETE `/dev/api/benchmark/cases/<id>/` | 문항 수정 / 삭제 |
+| GET `/dev/api/eval/` | 모델 평가: 질문 `cases`, 채점 설정 `settings`, 끝나지 않았거나 멈춘 실행 `jobs` |
+| POST `/dev/api/eval/cases/` · PATCH·DELETE `…/<id>/` | 질문 추가 · 수정 · 삭제 `{input, answers: {항목: [[같은 말, …], …]}, book_codes}`. PATCH는 보낸 항목만 바꾸고, 삭제는 `is_active: true`로 되돌릴 수 있음 |
+| PATCH `/dev/api/eval/settings/` | 채점할 항목과 방식 `{columns, rules: {항목: "all" 또는 "any"}}` |
+| POST `/dev/api/eval/runs/` | 평가 시작(202) `{analyzers, embeddings: [{provider, model}], reps}`. 분석 호출이 300건을 넘으면 409와 `confirm: {calls, seconds}` → `confirmed: true`로 다시 보냄 |
+| POST `/dev/api/eval/runs/<id>/stop/` · `…/resume/` | 중지 · 이어서 실행 (받은 응답은 다시 요청하지 않음) |
 
 채팅 스트리밍: 설정이 켜져 있고 메시지 전송 요청의 `Accept`가 `text/event-stream`이면 SSE로 응답합니다.
 이벤트는 `stage`(analyze·search·compose) → `text`(첫 문단, 지금까지의 전체) → `done`(일괄 응답과 같은 `{session, reply}`) 또는 `error`.
@@ -197,7 +202,7 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 `/chat/respond`와 같은 요청. NDJSON으로 `stage` · `text` · 마지막에 `final {data}` 또는 `error {status}`
 
 #### `/models/*` (개발자 페이지용)
-GET `catalog` · POST `check`(짧은 호출로 동작 확인) · POST `embed`(저장하지 않는 임베딩) · PUT `local`(로컬 모델 서버를 현재 선택에 맞춰 올리거나 내림) · POST `run`(분석기·분류기·답변을 지정 모델로 1회 실행) · POST `flow`(질문 1개를 챗봇 전체 과정에 넣고 거친 노드별 결과 `nodes: [{node, provider, model, output, next, ms, error}]`와 `pending` 반환. 요청에 `pending`을 넣으면 되묻기의 답으로 이어 감) · POST `rank`(`{question, keywords, vector: [[book_list_id, 유사도], …]}` → 순위 규칙을 적용한 `{ranked}`)
+GET `catalog` · POST `check`(짧은 호출로 동작 확인) · POST `embed`(저장하지 않는 임베딩) · PUT `local`(로컬 모델 서버를 현재 선택에 맞춰 올리거나 내림) · POST `run`(분석기·분류기·답변을 지정 모델로 1회 실행. 분석기는 분석 전체 `analysis`, 모델이 낸 그대로 `raw`, `prompt_version`도 반환) · POST `flow`(질문 1개를 챗봇 전체 과정에 넣고 거친 노드별 결과 `nodes: [{node, provider, model, output, next, ms, error}]`와 `pending` 반환. 요청에 `pending`을 넣으면 되묻기의 답으로 이어 감) · POST `rank`(`{question, keywords, vector: [[book_list_id, 유사도], …]}` → 순위 규칙을 적용한 `{ranked}`)
 
 #### GET `/health`
 `{"status": "ok"}` — 인증 없음 (docker 헬스체크)

@@ -45,6 +45,7 @@ METRICS = {
 
 # 모델 벤치마크 탭의 분야 (모델 평가 eval* 는 별도 화면이라 빠짐)
 AREAS = [a for a in Area if a in METRICS]
+EVAL_RUNS = (Area.EVAL_ANALYZER, Area.EVAL_EMBEDDING)
 
 # 전체 흐름에서 모델을 고를 수 있는 역할
 FLOW_ROLES = (Role.ANALYZER, Role.ANSWER, Role.EMBEDDING)
@@ -142,8 +143,12 @@ def _p90(xs: list[float]) -> float:
     return sorted(xs)[min(len(xs) - 1, int(len(xs) * 0.9))]
 
 
-def _book_vectors(run: BenchmarkRun, books: list[BookList]) -> tuple[dict[int, array], float | None]:
-    """도서 벡터 (캐시에 없거나 제목·소개가 바뀐 책만 새로 만듦) + 새로 만든 책의 1권당 시간(ms)."""
+def book_vectors(run: BenchmarkRun, books: list[BookList], embed=None) -> tuple[dict[int, array], float | None]:
+    """도서 벡터 (캐시에 없거나 제목·소개가 바뀐 책만 새로 만듦) + 새로 만든 책의 1권당 시간(ms).
+
+    embed: client.embed 대신 쓸 함수 (평가는 기다렸다가 다시 보내는 것을 넘김).
+    """
+    embed = embed or client.embed
     texts = {b.pk: f"{b.title}\n{b.description}".strip() for b in books}     # routers/embed.py와 같은 형식
     hashes = {pk: hashlib.sha256(t.encode()).hexdigest() for pk, t in texts.items()}
     key = {"provider": run.provider, "model": run.model}
@@ -156,7 +161,7 @@ def _book_vectors(run: BenchmarkRun, books: list[BookList]) -> tuple[dict[int, a
     elapsed = 0
     for i in range(0, len(todo), EMBED_BATCH):
         batch = todo[i:i + EMBED_BATCH]
-        found, ms = client.embed(run.provider, run.model, [texts[pk] for pk in batch], "passage")
+        found, ms = embed(run.provider, run.model, [texts[pk] for pk in batch], "passage")
         elapsed += ms
         for pk, raw in zip(batch, found):
             vectors[pk] = _normalize(raw)
@@ -196,11 +201,14 @@ def _ranking_output(ranked: list[int], relevant: set[int], sims: dict[int, float
 
 
 class Cancelled(Exception):
-    """실행 중에 화면에서 기록을 지움 → 남은 문항을 돌리지 않고 멈춤."""
+    """실행 중에 화면에서 기록을 지우거나 중지함 → 남은 문항을 돌리지 않고 멈춤."""
 
 
 def _save(run: BenchmarkRun, field: str) -> None:
-    if not BenchmarkRun.objects.filter(pk=run.pk).update(**{field: getattr(run, field)}):
+    rows = BenchmarkRun.objects.filter(pk=run.pk)
+    if field != "status":
+        rows = rows.filter(status=BenchmarkRun.Status.RUNNING)
+    if not rows.update(**{field: getattr(run, field)}):
         raise Cancelled
 
 
@@ -222,7 +230,7 @@ def _run_embedding(run: BenchmarkRun, cases: list[BenchmarkCase]) -> list[Benchm
     run.total = len(books) + len(cases)
     _save(run, "total")
     client.embed(run.provider, run.model, ["준비"], "query")     # 모델 로딩 시간을 측정에서 뺌
-    vectors, book_ms = _book_vectors(run, books)
+    vectors, book_ms = book_vectors(run, books)
 
     codes = {c for case in cases for c in case.expected.get("book_codes", [])}
     code_to_id = dict(Book.objects.filter(book_code__in=codes).values_list("book_code", "book_list_id"))
@@ -440,6 +448,9 @@ _worker: threading.Thread | None = None
 
 
 def execute(run: BenchmarkRun) -> None:
+    if run.role in EVAL_RUNS:
+        from . import eval_runner       # eval_runner가 이 모듈을 쓰므로 여기서 불러옴
+        return eval_runner.execute(run)
     run.status = BenchmarkRun.Status.RUNNING
     results = []
     try:
@@ -511,9 +522,16 @@ def fail_interrupted() -> None:
                 status=BenchmarkRun.Status.FAILED, error="서버가 재시작되어 중단되었습니다.", finished_at=timezone.now())
 
 
+def _wake() -> None:
+    """작업 스레드가 없으면 띄움. _worker_lock을 잡은 채로 부를 것."""
+    global _worker
+    if _worker is None or not _worker.is_alive():
+        _worker = threading.Thread(target=_drain, daemon=True)
+        _worker.start()
+
+
 def _enqueue(rows: list[dict]) -> list[int]:
     """대기열에 넣고 작업 스레드를 깨움. 이미 대기·실행 중인 것과 같으면 건너뜀. 넣은 기록의 id 반환."""
-    global _worker
     fail_interrupted()
     active = [BenchmarkRun.Status.QUEUED, BenchmarkRun.Status.RUNNING]
     added = []
@@ -522,15 +540,28 @@ def _enqueue(rows: list[dict]) -> list[int]:
             key = {k: row[k] for k in ("role", "provider", "model", "question")}
             if not BenchmarkRun.objects.filter(**key, status__in=active).exists():
                 added.append(BenchmarkRun.objects.create(**row).pk)
-        if added and (_worker is None or not _worker.is_alive()):
-            _worker = threading.Thread(target=_drain, daemon=True)
-            _worker.start()
+        if added:
+            _wake()
     return added
 
 
-def enqueue(role: str, targets: list[tuple[str, str]]) -> list[int]:
-    """모델마다 1건씩."""
-    return _enqueue([{"role": role, "provider": p, "model": m, "question": ""} for p, m in dict.fromkeys(targets)])
+def resume(run_id: int) -> bool:
+    """멈춘 평가를 다시 대기열에 넣음. 받은 응답은 그대로 두고 없는 것만 채움 (eval_runner)."""
+    fail_interrupted()
+    active = [BenchmarkRun.Status.QUEUED, BenchmarkRun.Status.RUNNING]
+    with _worker_lock:
+        run = BenchmarkRun.objects.filter(pk=run_id, role__in=EVAL_RUNS, status=BenchmarkRun.Status.FAILED).first()
+        if run is None or BenchmarkRun.objects.filter(role=run.role, provider=run.provider, model=run.model, status__in=active).exists():
+            return False
+        BenchmarkRun.objects.filter(pk=run.pk).update(status=BenchmarkRun.Status.QUEUED, error="", finished_at=None)
+        _wake()
+    return True
+
+
+def enqueue(role: str, targets: list[tuple[str, str]], metrics: dict | None = None) -> list[int]:
+    """모델마다 1건씩. metrics: 실행 전에 적어 둘 값 (모델 평가의 응답 횟수)."""
+    return _enqueue([{"role": role, "provider": p, "model": m, "question": "", "metrics": dict(metrics or {})}
+                     for p, m in dict.fromkeys(targets)])
 
 
 def enqueue_flow(models: dict[str, dict], question: str = "") -> list[int]:

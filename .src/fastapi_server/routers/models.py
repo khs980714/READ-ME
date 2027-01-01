@@ -21,13 +21,14 @@ from pydantic import BaseModel, Field
 
 from chains import classify
 from chains.concepts import keyword_groups
-from chains.query_analyzer import analyze_with_llm
+from chains.keywords import normalize_question
+from chains.query_analyzer import ANALYZER_PROMPT_ID, analyze_with_raw
 from chains.ranking import rerank
 from chains.respond import respond
 from chains.trace import Trace, error_text
 from config import settings
 from db import fetch_book_context
-from llm import embed_texts, get_llm
+from llm import embed_texts, get_llm, llm_retries
 from model_config import ROLES, ModelRef, clear_cache, get_model, override
 from providers import PROVIDERS, describe_error, embedding_space, list_models
 from schemas.analysis import parse_pending
@@ -63,11 +64,13 @@ class EmbedRequest(BaseModel):
     model: str = Field(min_length=1, max_length=200)
     texts: list[str] = Field(min_length=1, max_length=16)
     input_type: Literal["query", "passage"]
+    normalize: bool = False     # 질문을 서비스와 같은 함수로 다듬은 뒤 임베딩
 
 
 class RunRequest(Target):
     role: Literal["answer", "analyzer", "classifier"]
     input: str = Field(min_length=1, max_length=8000)
+    retry: bool = True          # False면 실패했을 때 곧바로 다시 보내지 않음 (평가는 Django가 기다렸다가 보냄)
 
 
 class FlowModel(BaseModel):
@@ -101,7 +104,7 @@ def _current() -> dict[str, dict]:
 async def catalog():
     clear_cache()   # 설정을 바꾼 직후 화면에 옛 값이 보이지 않게
     providers = await asyncio.gather(*(list_models(p) for p in PROVIDERS))
-    return {"providers": providers, "current": _current()}
+    return {"providers": providers, "current": _current(), "prompt_version": ANALYZER_PROMPT_ID}
 
 
 async def _probe(kind: str, ref: ModelRef) -> dict:
@@ -161,8 +164,9 @@ def _bench_error(exc: Exception) -> HTTPException:
 @router.post("/embed")
 async def embed(req: EmbedRequest):
     t0 = time.perf_counter()
+    texts = [normalize_question(t) for t in req.texts] if req.normalize else req.texts
     try:
-        vectors = await embed_texts(ModelRef(req.provider, req.model), req.texts, req.input_type, timeout=240)
+        vectors = await embed_texts(ModelRef(req.provider, req.model), texts, req.input_type, timeout=240)
     except Exception as exc:
         raise _bench_error(exc) from exc
     return {"vectors": vectors, "latency_ms": round((time.perf_counter() - t0) * 1000)}
@@ -171,12 +175,15 @@ async def embed(req: EmbedRequest):
 @router.post("/run")
 async def run(req: RunRequest):
     """실제 서비스와 같은 프롬프트로 실행. 지정한 역할만 모델을 바꾸고 나머지는 현재 설정을 씀."""
+    if not req.retry:
+        llm_retries.set(0)      # 요청마다 컨텍스트가 따로라 다른 요청에는 영향 없음
     t0 = time.perf_counter()
     try:
         with override(req.role, req.ref):
             if req.role == "analyzer":
-                a = await analyze_with_llm(req.input, [])
-                output = {"intent": a.intent, "keywords": a.keywords}
+                a, raw = await analyze_with_raw(normalize_question(req.input), [])
+                output = {"intent": a.intent, "keywords": a.keywords, "analysis": a.model_dump(), "raw": raw,
+                          "prompt_version": ANALYZER_PROMPT_ID}
             elif req.role == "classifier":
                 title, _, description = req.input.partition("\n")
                 output = {"difficulty": await classify.classify_difficulty(title, description, [])}

@@ -55,12 +55,14 @@ def grade(field: str, answer: list[list[str]], rule: str, analysis: dict) -> dic
 def analysis_of(output: dict) -> dict:
     """채점할 분석 결과. 형식 오류로 분석이 없으면 {} (모든 항목이 빠진 응답).
 
-    QueryAnalysis는 모르는 intent를 specific_search로 바꾸므로, 모델의 원본이 목록에 없는 값이면 빈 값으로 되돌림.
+    의도는 모델이 낸 원본으로 봄: 서비스는 모르는 값을 specific_search로 바꾸고 "찾아줘" 질문을 keyword_search로 고치므로,
+    고친 값으로 채점하면 틀린 모델이 맞은 것이 됨. 원본이 목록에 없는 값이면 빈 값.
     """
-    analysis, raw = output.get("analysis") or {}, output.get("raw")
-    if isinstance(raw, dict) and raw.get("intent") not in ChatMessage.QuestionType.values:
-        return {**analysis, "intent": None}
-    return analysis
+    analysis = output.get("analysis") or {}
+    if not analysis:
+        return {}
+    intent = (output.get("raw") or {}).get("intent")
+    return {**analysis, "intent": intent if intent in ChatMessage.QuestionType.values else None}
 
 
 def grade_result(case, result, columns: Iterable[str], rules: dict[str, str]) -> dict[str, dict] | None:

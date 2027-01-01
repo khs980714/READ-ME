@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import eval_views, views
 
 app_name = "devtools"
 
@@ -17,4 +17,11 @@ urlpatterns = [
     path("api/benchmark/books/", views.api_benchmark_books, name="api_benchmark_books"),
     path("api/benchmark/cases/", views.api_cases, name="api_cases"),
     path("api/benchmark/cases/<int:case_id>/", views.api_case, name="api_case"),
+    path("api/eval/", eval_views.api_eval, name="api_eval"),
+    path("api/eval/cases/", eval_views.api_eval_cases, name="api_eval_cases"),
+    path("api/eval/cases/<int:case_id>/", eval_views.api_eval_case, name="api_eval_case"),
+    path("api/eval/settings/", eval_views.api_eval_settings, name="api_eval_settings"),
+    path("api/eval/runs/", eval_views.api_eval_runs, name="api_eval_runs"),
+    path("api/eval/runs/<int:run_id>/stop/", eval_views.api_eval_stop, name="api_eval_stop"),
+    path("api/eval/runs/<int:run_id>/resume/", eval_views.api_eval_resume, name="api_eval_resume"),
 ]
