@@ -7,29 +7,32 @@
 <link rel="stylesheet" href="{% static 'css/devtools.css' %}">
 {% endblock %}
 
-{% block content %}
-<section class="page-header">
-  <h1 class="page-title">개발자</h1>
-</section>
+{% block body_class %}dev-page{% endblock %}
 
+{% block content %}
 <div id="devtools" data-api="{% url 'devtools:index' %}api/" data-csrf="{{ csrf_token }}">
-  <div class="dv-tabs" role="tablist" aria-label="개발자 메뉴">
-    <button type="button" role="tab" class="dv-tab" id="tab-manage" data-tab="manage" aria-controls="panel-manage">관리</button>
-    <button type="button" role="tab" class="dv-tab" id="tab-status" data-tab="status" aria-controls="panel-status">서버 상태</button>
-    <button type="button" role="tab" class="dv-tab" id="tab-benchmark" data-tab="benchmark" aria-controls="panel-benchmark">모델 벤치마크</button>
-    <button type="button" role="tab" class="dv-tab" id="tab-history" data-tab="history" aria-controls="panel-history">벤치마크 기록</button>
-    <a class="dv-tab" href="{% url 'devtools:eval' %}">모델 평가</a>
-  </div>
+  {% include "devtools/_nav.html" %}
   <p class="dv-notice" id="dvNotice" role="status" hidden></p>
 
-  <!-- ── 관리 ─────────────────────────────────────────────── -->
-  <section role="tabpanel" id="panel-manage" aria-labelledby="tab-manage" hidden>
+  <!-- ── 운영 ─────────────────────────────────────────────── -->
+  <section id="panel-manage" hidden>
+    <h1 class="dv-h1">운영</h1>
     <div class="dv-card">
-      <h2 class="dv-title">Model</h2>
+      <div class="dv-head">
+        <h2 class="dv-title">모델</h2>
+        <button type="button" class="dv-btn dv-btn--ghost" id="statusCheck">지금 점검</button>
+      </div>
       <div id="modelRows"><p class="dv-empty">불러오는 중…</p></div>
       <ul class="dv-provider-notes" id="providerNotes"></ul>
     </div>
     <div class="dv-card">
+      <div class="dv-head">
+        <h2 class="dv-title">서비스</h2>
+        <button type="button" class="dv-btn dv-btn--ghost" id="statusRefresh">새로고침</button>
+      </div>
+      <div class="dv-status-list" id="serviceList"><p class="dv-empty">불러오는 중…</p></div>
+    </div>
+    <div class="dv-card dv-head">
       <h2 class="dv-title">AI 챗봇 응답</h2>
       <label class="dv-switch">
         <input type="checkbox" id="streamingToggle" disabled>
@@ -38,35 +41,26 @@
     </div>
   </section>
 
-  <!-- ── 서버 상태 ─────────────────────────────────────────── -->
-  <section role="tabpanel" id="panel-status" aria-labelledby="tab-status" hidden>
-    <div class="dv-card">
-      <div class="dv-head">
-        <h2 class="dv-title">서비스</h2>
-        <button type="button" class="dv-btn dv-btn--ghost" id="statusRefresh">새로고침</button>
-      </div>
-      <div class="dv-status-list" id="serviceList"><p class="dv-empty">불러오는 중…</p></div>
+  <!-- ── 벤치마크 ─────────────────────────────────────────── -->
+  <section id="panel-benchmark" hidden>
+    <div class="dv-top">
+      <h1 class="dv-h1">벤치마크</h1>
+      <nav class="dv-chips" id="benchRoles" aria-label="분야"></nav>
     </div>
-    <div class="dv-card">
-      <div class="dv-head">
-        <h2 class="dv-title">모델</h2>
-        <button type="button" class="dv-btn" id="statusCheck">지금 점검</button>
-      </div>
-      <div class="dv-status-list" id="modelList"></div>
-    </div>
-  </section>
+    <nav class="dv-tabs" id="benchViews" aria-label="벤치마크 화면">
+      <a class="dv-tab" data-view="results">결과</a>
+      <a class="dv-tab" data-view="run">실행</a>
+      <a class="dv-tab" data-view="cases">문항</a>
+      <a class="dv-tab" data-view="history">기록</a>
+    </nav>
 
-  <!-- ── 모델 벤치마크 ─────────────────────────────────────── -->
-  <section role="tabpanel" id="panel-benchmark" aria-labelledby="tab-benchmark" hidden>
-    <div class="dv-chips" id="benchRoles" role="group" aria-label="분야"></div>
+    <div id="benchJobs"></div>
 
-    <div class="dv-card">
-      <h2 class="dv-title">모델별 비교</h2>
+    <div class="dv-card" id="view-results">
       <div class="dv-table-wrap" id="benchTable"></div>
     </div>
 
-    <div class="dv-card">
-      <h2 class="dv-title">테스트 실행</h2>
+    <div class="dv-card" id="view-run" hidden>
       <div id="flowModels" hidden></div>
       <div class="dv-model-picks" id="benchModels"></div>
       <div class="dv-actions">
@@ -76,26 +70,17 @@
         <input name="question" maxlength="4000" required placeholder="질문 하나만 실행" aria-label="질문 하나만 실행" autocomplete="off">
         <button type="submit" class="dv-btn dv-btn--ghost" id="flowAskStart">실행</button>
       </form>
-      <div id="benchJobs"></div>
     </div>
 
-    <div class="dv-card">
-      <h2 class="dv-title">테스트 문항 <span class="dv-count" id="caseCount"></span></h2>
-      <form class="dv-case-form" id="caseForm">
-        <label>입력 <textarea name="input" rows="2" maxlength="4000" required></textarea></label>
-        <div id="caseExpected"></div>
-        <div class="dv-actions">
-          <button type="submit" class="dv-btn" id="caseSubmit">문항 추가</button>
-          <button type="button" class="dv-btn dv-btn--ghost" id="caseCancel" hidden>수정 취소</button>
-        </div>
-      </form>
+    <div class="dv-card" id="view-cases" hidden>
+      <div class="dv-head">
+        <span class="dv-count" id="caseCount"></span>
+        <button type="button" class="dv-btn" id="caseAdd">문항 추가</button>
+      </div>
       <div class="dv-table-wrap dv-cases" id="caseTable"></div>
     </div>
-  </section>
 
-  <!-- ── 벤치마크 기록 ─────────────────────────────────────── -->
-  <section role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden>
-    <div class="dv-card">
+    <div class="dv-card" id="view-history" hidden>
       <div class="dv-filters">
         <select id="historyArea" aria-label="분야"></select>
         <input type="search" id="historyModel" placeholder="모델 이름" aria-label="모델 이름" autocomplete="off">
@@ -105,6 +90,20 @@
     </div>
   </section>
 </div>
+
+<!-- 문항 추가 · 수정 -->
+<dialog class="dv-dialog dv-case-dialog" id="caseDialog" aria-labelledby="caseTitle">
+  <h2 class="dv-title" id="caseTitle"></h2>
+  <form class="dv-case-form" id="caseForm">
+    <label>입력 <textarea name="input" rows="2" maxlength="4000" required></textarea></label>
+    <div id="caseExpected"></div>
+    <p class="dv-notice" id="caseNotice" role="status" hidden></p>
+    <div class="dv-actions dv-actions--end">
+      <button type="button" class="dv-btn dv-btn--ghost" id="caseCancel">취소</button>
+      <button type="submit" class="dv-btn" id="caseSubmit">저장</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog class="dv-dialog" id="dvDialog" aria-labelledby="dvDialogTitle">
   <div class="dv-head">

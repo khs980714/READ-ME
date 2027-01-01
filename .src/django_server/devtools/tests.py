@@ -403,7 +403,7 @@ class DevPageTest(AuthTestCase):
 
     def test_page_and_nav(self):
         self.login_admin()
-        self.assertContains(self.client.get(reverse("devtools:index")), "모델 벤치마크")
+        self.assertContains(self.client.get(reverse("devtools:index")), "벤치마크")
         self.assertContains(self.client.get(reverse("books:list")), "개발자</a>")
 
     def test_streaming_toggle(self):

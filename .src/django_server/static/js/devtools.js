@@ -1,4 +1,4 @@
-/* 개발자 페이지 — 관리 · 서버 상태 · 모델 벤치마크 · 벤치마크 기록 (templates/devtools/index.html, API: devtools/views.py) */
+/* 개발자 페이지 — 운영 · 벤치마크(결과 · 실행 · 문항 · 기록) (templates/devtools/index.html, API: devtools/views.py) */
 (function () {
   "use strict";
 
@@ -10,7 +10,7 @@
   const roleOf = (id) => config.roles.find((r) => r.id === id);
   const areaOf = (id) => config.areas.find((a) => a.id === id);     // 벤치마크 분야 = 역할 + 전체 흐름
 
-  let catalog = null;          // 공급자별 모델 목록 (탭을 처음 열 때 한 번)
+  let catalog = null;          // 공급자별 모델 목록 (처음 필요할 때 한 번)
   let benchRole = "flow";
   let editing = null;          // 수정 중인 문항
   let pollTimer = null;
@@ -18,7 +18,8 @@
 
   // ── 공통 ──────────────────────────────────────────────────
   const api = DevTools.makeApi(root);
-  const notice = DevTools.makeNotice($("dvNotice"));
+  const pageNotice = DevTools.makeNotice($("dvNotice")), caseNotice = DevTools.makeNotice($("caseNotice"));
+  const notice = (text, bad) => ($("caseDialog").open ? caseNotice : pageNotice)(text, bad);      // 창이 열려 있으면 창 안에
 
   /** 버튼을 잠그고 작업 실행. 실패하면 위쪽 안내에 표시 */
   async function busy(button, label, fn) {
@@ -41,19 +42,47 @@
     return kind === "embedding" ? provider.embedding : provider.llm.map((id) => ({ id: id }));
   }
 
-  // ── 관리 ──────────────────────────────────────────────────
+  // ── 운영 ──────────────────────────────────────────────────
+  let health = {};             // 역할 → 마지막 점검 결과
+  const healthCells = {};      // 역할 → 점검 결과를 그릴 자리
+
   async function showManage() {
-    try { await loadCatalog(true); } catch (e) {
-      $("modelRows").replaceChildren(el("p", { class: "dv-empty" }, e.message));
-      return;
-    }
+    const models = loadCatalog(true).then(() => "", (e) => { catalog = null; return e.message; }).then(drawModels);
+    await Promise.all([models, showStatus()]);
+  }
+
+  /** 모델 목록을 못 가져와도(FastAPI 이상 등) 점검 결과는 보이게 줄을 그림 */
+  function drawModels(error) {
     $("modelRows").replaceChildren(...config.roles.map(modelRow));
-    $("providerNotes").replaceChildren(...catalog.providers.filter((p) => p.error).map((p) => el("li", {}, p.label + " — " + p.error)));
-    $("streamingToggle").checked = catalog.streaming;
-    $("streamingToggle").disabled = false;
+    $("providerNotes").replaceChildren(...(catalog ? catalog.providers.filter((p) => p.error).map((p) => p.label + " — " + p.error) : [error]).map((t) => el("li", {}, t)));
+    $("streamingToggle").disabled = !catalog;
+    if (catalog) $("streamingToggle").checked = catalog.streaming;
+  }
+
+  function drawHealth(role) {
+    const cell = healthCells[role.id], h = health[role.id];
+    if (!cell || !h) return;
+    const current = catalog && catalog.current[role.id];
+    // 모델을 바꾼 뒤 아직 점검하지 않았으면 예전 모델의 결과이므로 보여 주지 않음
+    const known = h.ok != null && (!current || (h.provider === current.provider && h.model === current.model));
+    cell.state.replaceChildren(badge(known ? h.ok : null), known ? el("span", { class: "dv-status-sub" }, [h.ok && h.latency_ms + "ms", when(h.checked_at)].filter(Boolean).join(" · ")) : "");
+    cell.error.hidden = !(known && !h.ok);
+    cell.error.replaceChildren(el("code", {}, h.error_code || "ERROR"), " ", h.error_message || "");
+    if (cell.name) cell.name.textContent = h.model ? providerName(h.provider) + " · " + h.model : "";
+  }
+  function setHealth(models) {
+    health = Object.fromEntries(models.map((m) => [m.role, m]));
+    config.roles.forEach(drawHealth);
   }
 
   function modelRow(role) {
+    const cell = healthCells[role.id] = { state: el("span", { class: "dv-model-state" }), error: el("div", { class: "dv-error", hidden: true }) };
+    const line = (...controls) => {
+      drawHealth(role);
+      return el("div", { class: "dv-model-row" }, el("span", { class: "dv-model-role" }, role.label), cell.state, controls, cell.error);
+    };
+    if (!catalog) return line(cell.name = el("span", { class: "dv-model-none dv-status-sub" }));
+
     const current = catalog.current[role.id];
     const providers = catalog.providers.filter((p) => p.kinds.includes(role.kind));
     const providerSelect = el("select", { "aria-label": role.label + " 공급자" },
@@ -88,12 +117,14 @@
         const r = await api("settings/", "POST", { role: role.id, provider: providerSelect.value, model: modelSelect.value });
         current.provider = r.provider;
         current.model = r.model;
+        health[role.id] = { ok: true, provider: r.provider, model: r.model, latency_ms: r.latency_ms, checked_at: new Date().toISOString() };
+        drawHealth(role);
         notice(role.label + " 모델을 " + r.model + "(으)로 바꿨습니다. 응답 시간 " + r.latency_ms + "ms");
       });
       sync();
     });
     fillModels();
-    return el("div", { class: "dv-model-row" }, el("span", { class: "dv-model-role" }, role.label), providerSelect, modelSelect, save);
+    return line(providerSelect, modelSelect, save);
   }
 
   $("streamingToggle").addEventListener("change", async (e) => {
@@ -109,11 +140,12 @@
     box.disabled = false;
   });
 
-  // ── 서버 상태 ─────────────────────────────────────────────
+  function badge(ok) {
+    return ok == null ? el("span", { class: "dv-badge" }, "점검 전") : el("span", { class: "dv-badge " + (ok ? "is-ok" : "is-bad") }, ok ? "정상" : "이상");
+  }
+
   function statusItem(name, item, sub) {
-    const badge = item.ok == null ? el("span", { class: "dv-badge" }, "점검 전")
-      : el("span", { class: "dv-badge " + (item.ok ? "is-ok" : "is-bad") }, item.ok ? "정상" : "이상");
-    const main = el("span", { class: "dv-status-main" }, badge, el("span", { class: "dv-status-name" }, name), el("span", { class: "dv-status-sub" }, sub));
+    const main = el("span", { class: "dv-status-main" }, badge(item.ok), el("span", { class: "dv-status-name" }, name), el("span", { class: "dv-status-sub" }, sub));
     if (item.ok !== false) return el("div", { class: "dv-status" }, main);
 
     // 문제가 있으면 눌러서 에러 코드 확인
@@ -127,19 +159,14 @@
     return button;
   }
 
-  function renderModels(data) {
-    $("modelList").replaceChildren(...data.models.map((m) => statusItem(m.label, m,
-      m.ok == null ? "" : [providerName(m.provider), m.model, m.ok ? m.latency_ms + "ms" : m.error_code, when(m.checked_at) + " 점검"].filter(Boolean).join(" · "))));
-  }
-
   async function showStatus() {
     const data = await api("status/");
     $("serviceList").replaceChildren(...data.services.map((s) => statusItem(s.name, s,
       s.ok ? [s.detail, s.latency_ms + "ms"].filter(Boolean).join(" · ") : s.error_code)));
-    renderModels(data);
+    setHealth(data.models);
   }
   $("statusRefresh").addEventListener("click", (e) => busy(e.target, "확인 중…", showStatus));
-  $("statusCheck").addEventListener("click", (e) => busy(e.target, "점검 중…", async () => renderModels(await api("status/check/", "POST"))));
+  $("statusCheck").addEventListener("click", (e) => busy(e.target, "점검 중…", async () => setHealth((await api("status/check/", "POST")).models)));
 
   // ── 벤치마크 ──────────────────────────────────────────────
   // 비교표 제목에 마우스를 올리면 보이는 설명
@@ -223,7 +250,7 @@
   function renderJobs(jobs) {
     $("benchJobs").replaceChildren(...jobs.map((j) => {
       const failed = j.status === "failed";
-      const head = el("div", {}, el("strong", {}, j.question || j.model), " — " + j.status_label + (j.total && !failed ? " " + j.progress + "/" + j.total : "") + (failed ? " (" + when(j.finished_at) + ") " : ""),
+      const head = el("div", {}, el("strong", {}, j.question || j.model), " — " + j.status_label + (j.total && !failed ? " " + j.progress + "/" + j.total : "") + (failed ? (j.finished_at ? " (" + when(j.finished_at) + ") " : " ") : ""),
         failed ? el("button", { type: "button", class: "dv-link", onclick: async () => {
           try { await api("benchmark/runs/" + j.id + "/", "DELETE"); await refreshBench(); } catch (e) { notice(e.message, true); }
         } }, "기록 지우기") : null);
@@ -249,7 +276,7 @@
   function schedulePoll() {
     clearTimeout(pollTimer);
     pollTimer = setTimeout(() => {
-      if ($("panel-benchmark").hidden) return;     // 다른 탭으로 가면 멈추고, 돌아오면 다시 불러옴
+      if ($("panel-benchmark").hidden || $("benchJobs").hidden) return;     // 다른 화면으로 가면 멈추고, 돌아오면 다시 불러옴
       refreshBench().catch(schedulePoll);
     }, 3000);
   }
@@ -267,7 +294,8 @@
   function expectedLabel(expected) {
     const show = { intent: intentName, format: formatName, after: (v) => "(" + expectedLabel(v) + ")", holdout: () => "검증용" };
     const name = { format: "양식", intent: "유형", book_codes: "도서", contains: "답변", excludes: "없어야 할 말", reply: "→ 답", after: "그다음" };
-    const entries = Object.entries(expected);
+    const order = ["format", "intent", "book_codes", "keywords", "contains", "excludes", "reply", "after", "holdout"];
+    const entries = Object.entries(expected).sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
     if (expected.keywords) name.keywords = "키워드";
     return entries.map(([k, v]) => ("format" in expected || k === "keywords" ? name[k] + " " : "") + (show[k] ? show[k](v) : [].concat(v).join(", "))).join(" · ");
   }
@@ -392,10 +420,10 @@
 
   $("benchStart").addEventListener("click", async (e) => {
     await busy(e.target, "시작 중…", async () => {
-      if (benchRole === "flow") { await startFlow(""); return; }
+      if (benchRole === "flow") { await startFlow(""); go("results"); return; }
       await api("benchmark/", "POST", { role: benchRole, models: picked().map((i) => ({ provider: i.dataset.provider, model: i.value })) });
       picked().forEach((i) => { i.checked = false; });
-      await refreshBench();
+      go("results");
     });
     syncStart();
   });
@@ -542,9 +570,9 @@
     $("caseForm").elements.input.value = c ? c.input : "";
     $("caseForm").elements.input.placeholder = benchRole === "classifier" ? "도서 제목\n도서 소개" : "";
     $("caseExpected").replaceChildren(...[expectedField(c && c.expected)].flat());
-    $("caseSubmit").textContent = c ? "수정 저장" : "문항 추가";
-    $("caseCancel").hidden = !c;
-    if (c) $("caseForm").scrollIntoView({ block: "center" });
+    $("caseTitle").textContent = c ? "문항 수정" : "문항 추가";
+    $("caseNotice").hidden = true;
+    $("caseDialog").showModal();
   }
 
   function expectedText(c) {
@@ -561,7 +589,7 @@
     $("caseCount").textContent = "사용 " + active + " / 전체 " + cases.length;
     if (!cases.length) { $("caseTable").replaceChildren(); return; }
     const act = (path, method, body) => async () => {
-      try { await api(path, method, body); if (editing && method === "DELETE") editCase(null); await loadCases(); } catch (e) { notice(e.message, true); }
+      try { await api(path, method, body); await loadCases(); } catch (e) { notice(e.message, true); }
     };
     $("caseTable").replaceChildren(el("table", { class: "dv-table" },
       el("thead", {}, el("tr", {}, ["사용", "입력", "기대 결과", ""].map((h) => el("th", {}, h)))),
@@ -573,26 +601,43 @@
           el("button", { type: "button", class: "dv-link", onclick: act("benchmark/cases/" + c.id + "/", "DELETE") }, "삭제")))))));
   }
 
-  $("caseCancel").addEventListener("click", () => editCase(null));
+  $("caseAdd").addEventListener("click", () => editCase(null));
+  $("caseCancel").addEventListener("click", () => $("caseDialog").close());
   $("caseForm").addEventListener("submit", (e) => {
     e.preventDefault();
     const form = e.target;
     const body = { role: benchRole, input: form.elements.input.value, expected: readExpected(form.elements) };
     busy($("caseSubmit"), "저장 중…", async () => {
       await api(editing ? "benchmark/cases/" + editing.id + "/" : "benchmark/cases/", editing ? "PATCH" : "POST", body);
+      $("caseDialog").close();
       await loadCases();
-      setTimeout(() => editCase(null));      // busy()가 버튼 글자를 되돌린 뒤에 초기화
     });
   });
 
-  async function showBenchmark() {
-    $("benchRoles").replaceChildren(...config.areas.map((r) => el("button", {
-      type: "button", class: "dv-chip", "aria-pressed": String(r.id === benchRole),
-      onclick: () => { benchRole = r.id; run(showBenchmark); },
-    }, r.label)));
-    editCase(null);
-    const list = loadCatalog().then(renderPicks, (e) => $("benchModels").replaceChildren(el("p", { class: "dv-empty" }, e.message)));
-    await Promise.all([refreshBench(), loadCases(), list]);
+  let benchView = "results", picksFor = null;
+  const go = (view) => { location.hash = "benchmark/" + view + "/" + benchRole; };
+
+  async function showBenchmark(view, area) {
+    benchView = BENCH_VIEWS[view] ? view : "results";
+    if (config.bench_areas.includes(area)) benchRole = area;
+    const link = (v, a) => "#benchmark/" + v + "/" + a;
+    $("benchRoles").hidden = benchView === "history";       // 기록은 분야를 표 위에서 고름
+    $("benchRoles").replaceChildren(...config.bench_areas.map((id) => el("a", { class: "dv-chip", href: link(benchView, id), "aria-current": id === benchRole ? "true" : null }, areaOf(id).label)));
+    $("benchViews").querySelectorAll("a").forEach((a) => {
+      a.href = link(a.dataset.view, benchRole);
+      if (a.dataset.view === benchView) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current");
+    });
+    Object.keys(BENCH_VIEWS).forEach((v) => { $("view-" + v).hidden = v !== benchView; });
+    $("benchJobs").hidden = !["results", "run"].includes(benchView);
+    await BENCH_VIEWS[benchView]();
+  }
+
+  async function showRun() {
+    const draw = async () => {
+      if (picksFor === benchRole) return;        // 고른 모델을 그대로 둠
+      try { await loadCatalog(); renderPicks(); picksFor = benchRole; } catch (e) { $("benchModels").replaceChildren(el("p", { class: "dv-empty" }, e.message)); }
+    };
+    await Promise.all([refreshBench(), draw()]);
   }
 
   // ── 벤치마크 기록 ─────────────────────────────────────────
@@ -620,31 +665,32 @@
     $("historyTable").replaceChildren(data.runs.length ? el("table", { class: "dv-table" },
       el("thead", {}, el("tr", {}, ["분야", "모델", "일자", "평가지표", ""].map((h) => el("th", {}, h)))),
       el("tbody", {}, data.runs.map(historyRow))) : el("p", { class: "dv-empty" }, "기록이 없습니다."));
-    const go = (n) => () => { historyPage = n; run(showHistory); };
+    const page = (n) => () => { historyPage = n; run(showHistory); };
     $("historyPages").replaceChildren(...(historyPage > 1 || data.has_next ? [
-      el("button", { type: "button", class: "dv-btn dv-btn--ghost", disabled: historyPage === 1, onclick: go(historyPage - 1) }, "이전"),
+      el("button", { type: "button", class: "dv-btn dv-btn--ghost", disabled: historyPage === 1, onclick: page(historyPage - 1) }, "이전"),
       el("span", { class: "dv-count" }, historyPage + "쪽"),
-      el("button", { type: "button", class: "dv-btn dv-btn--ghost", disabled: !data.has_next, onclick: go(historyPage + 1) }, "다음")] : []));
+      el("button", { type: "button", class: "dv-btn dv-btn--ghost", disabled: !data.has_next, onclick: page(historyPage + 1) }, "다음")] : []));
   }
   let historyTimer = null;
   function filterHistory() { historyPage = 1; run(showHistory); }
   $("historyArea").addEventListener("change", filterHistory);
   $("historyModel").addEventListener("input", () => { clearTimeout(historyTimer); historyTimer = setTimeout(filterHistory, 250); });
 
-  // ── 탭 (주소의 #status 등으로 바로 열기) ───────────────────
-  const TABS = { manage: showManage, status: showStatus, benchmark: showBenchmark, history: showHistory };
+  // ── 화면 (주소의 #manage, #benchmark/<화면>/<분야>) ────────
+  const BENCH_VIEWS = { results: refreshBench, run: showRun, cases: loadCases, history: showHistory };
+  const OLD = { status: "manage", history: "benchmark/history" };       // 예전 탭 주소
   function run(fn) { notice(""); fn().catch((e) => notice(e.message, true)); }
-  function openTab(name) {
-    root.querySelectorAll(".dv-tab[data-tab]").forEach((t) => {
-      const on = t.dataset.tab === name;
-      t.setAttribute("aria-selected", String(on));
-      $("panel-" + t.dataset.tab).hidden = !on;
+  function route() {
+    const hash = location.hash.slice(1);
+    const [name, view, area] = (OLD[hash] || hash).split("/");
+    const tab = name === "benchmark" ? name : "manage";
+    root.querySelectorAll(".dv-nav a").forEach((a) => {
+      if (a.dataset.tab === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
-    run(TABS[name]);
+    $("panel-manage").hidden = tab !== "manage";
+    $("panel-benchmark").hidden = tab !== "benchmark";
+    run(tab === "manage" ? showManage : () => showBenchmark(view, area));
   }
-  root.querySelectorAll(".dv-tab[data-tab]").forEach((t) => t.addEventListener("click", () => {
-    history.replaceState(null, "", "#" + t.dataset.tab);
-    openTab(t.dataset.tab);
-  }));
-  openTab(location.hash.slice(1) in TABS ? location.hash.slice(1) : "manage");
+  window.addEventListener("hashchange", route);
+  route();
 })();

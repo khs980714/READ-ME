@@ -45,6 +45,8 @@ METRICS = {
 
 # 모델 벤치마크 탭의 분야 (모델 평가 eval* 는 별도 화면이라 빠짐)
 AREAS = [a for a in Area if a in METRICS]
+# 벤치마크 화면에 보이는 분야. 질문 분석·임베딩은 모델 평가 화면에서 하고, 여기에는 지난 기록만 남김
+SCREEN_AREAS = [a for a in AREAS if a not in (Area.ANALYZER, Area.EMBEDDING)]
 EVAL_RUNS = (Area.EVAL_ANALYZER, Area.EVAL_EMBEDDING)
 
 # 전체 흐름에서 모델을 고를 수 있는 역할
