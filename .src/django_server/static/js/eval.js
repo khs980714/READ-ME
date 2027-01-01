@@ -1,7 +1,7 @@
 /* 모델 평가 — 공통 상태 · 저장 · 화면 전환 · 모델 선택 · 실행 (templates/devtools/eval.html, API: devtools/eval_views.py)
  *
  * 화면은 주소의 #으로 바뀜: #answers #books/<id> #analysis #analysis/<id> #embedding #embedding/<id>
- * 각 화면은 Eval.views[이름] = { show(id, view), leave?() }로 등록함 (eval_answers.js, eval_books.js, eval_results.js).
+ * 각 화면은 Eval.views[이름] = { show(id, view), leave?() }로 등록함 (eval_answers.js, eval_books.js, eval_analysis.js). show가 Promise를 주면 다 그린 뒤 스크롤을 맞춤.
  */
 window.Eval = (function () {
   "use strict";
@@ -155,8 +155,11 @@ window.Eval = (function () {
     $("evTabs").querySelectorAll("a").forEach((a) => a.dataset.tab === name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
     const box = el("div");
     $("evView").replaceChildren(box);
-    views[name].show(id, box, from);
-    window.scrollTo({ top: id ? 0 : ui.scrolls[hash] || 0, behavior: "instant" });
+    const drawn = views[name].show(id, box, from);
+    const place = () => window.scrollTo({ top: id ? 0 : ui.scrolls[hash] || 0, behavior: "instant" });
+    place();
+    const y = window.scrollY;
+    if (drawn && !id) drawn.then(() => { if (box.isConnected && window.scrollY === y) place(); });      // 그 사이 직접 움직였으면 그대로 둠
   }
   /** 지금 화면을 다시 그림 (스크롤 유지) */
   function redraw() {
@@ -284,7 +287,7 @@ window.Eval = (function () {
     $("evRun").disabled = true;
     notice("");
     try {
-      await Promise.all(store.cases.map((c) => savers.has(c.id) && savers.get(c.id).busy ? new Promise((r) => savers.get(c.id).waiters.push(r)) : null));
+      await settle();
       await request("eval/runs/", "POST", { analyzers: chosen(KINDS[0]).map(target), embeddings: chosen(KINDS[1]).map(target), reps: Number($("evReps").value), ...(confirmed ? { confirmed: true } : {}) });
       await poll();
     } catch (e) {
@@ -310,6 +313,30 @@ window.Eval = (function () {
     if (active().length && !document.hidden) timer = setTimeout(poll, 3000);
   }
   document.addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(timer); else if (active().length) poll(); });
+
+  /** 결과 화면을 불러와 그림. 전에 받은 것이 있으면 먼저 보여 주고 새 값으로 바꿈. 늦게 온 응답은 버림 */
+  const cache = new Map();
+  function live(box, draw) {
+    let seq = 0;
+    const run = async (path) => {
+      const mine = ++seq;
+      if (cache.has(path)) draw(cache.get(path));
+      else if (!box.childElementCount) box.replaceChildren(el("p", { class: "ev-empty" }, "불러오는 중…"));
+      let data;
+      try { data = await request(path); } catch (e) { if (mine === seq && box.isConnected) { if (!cache.has(path)) box.replaceChildren(el("p", { class: "ev-empty" }, e.status === 404 ? e.message : "불러오지 못했습니다.")); fail(e); } return; }
+      cache.set(path, data);
+      if (mine === seq && box.isConnected) draw(data);
+    };
+    return run;
+  }
+  finished.push(() => { const view = current && views[current.name]; if (view && view.refresh) view.refresh(); });
+  /** 저장이 끝나기를 기다림 (점수는 서버가 저장된 정답으로 계산하므로) */
+  const settle = () => Promise.all([...savers.values()].filter((s) => s.busy || s.pending).map((s) => new Promise((r) => s.waiters.push(r))));
+  /** 목록 화면에서 본 순서의 이전·다음 질문 (없으면 null) */
+  function beside(order, id, step) {
+    const at = order.indexOf(Number(id));
+    return at < 0 || order.length < 2 ? null : order[(at + step + order.length) % order.length];
+  }
 
   const jobName = (j) => DevTools.providerName(j.provider) + " " + j.model;
   async function act(jobs, path) {
@@ -371,5 +398,5 @@ window.Eval = (function () {
   document.addEventListener("DOMContentLoaded", boot);
 
   return { el, $, svg, config, FIELDS, store, ui, views, request, notice, status, setIdle, fail, caseOf, labelOf, altsText, splitValues, booksOf, save, savers,
-    onSaved: (f) => savedListeners.push(f), onFinished: (f) => finished.push(f), redraw, drawCount, currentView: () => current };
+    onSaved: (f) => savedListeners.push(f), live, settle, beside, redraw, drawCount, currentView: () => current };
 })();
