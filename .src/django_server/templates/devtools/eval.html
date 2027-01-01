@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}모델 평가 — READ:ME{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/eval.css' %}">
+{% endblock %}
+
+{% block body_class %}eval-page{% endblock %}
+
+{% block content %}
+<div id="eval" data-api="{% url 'devtools:index' %}api/" data-csrf="{{ csrf_token }}" data-login="{% url 'accounts:login' %}">
+  <div class="ev-notice" id="evNotice" role="alert" hidden></div>
+
+  <div id="evMain">
+    <div class="ev-top">
+      <h1 class="ev-h1">모델 평가</h1>
+      <div class="ev-controls">
+        <div class="ev-models" id="evModels"></div>
+        <select class="ev-select ev-strong" id="evReps" aria-label="질문 분석 응답 수">
+          <option value="1">응답 1번</option>
+          <option value="3">응답 3번</option>
+          <option value="5">응답 5번</option>
+        </select>
+        <button type="button" class="ev-btn ev-btn--main" id="evRun" disabled>평가 실행</button>
+      </div>
+    </div>
+
+    <div class="ev-bar">
+      <nav class="ev-tabs" id="evTabs" aria-label="화면">
+        <a href="#answers" data-tab="answers">정답표 <span id="evCount"></span></a>
+      </nav>
+      <div class="ev-status">
+        <div id="evJobs"></div>
+        <div id="evStatus" role="status"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="evView"><p class="ev-empty">불러오는 중…</p></div>
+</div>
+{{ config|json_script:"eval-config" }}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/devtools_common.js' %}"></script>
+<script src="{% static 'js/eval.js' %}"></script>
+<script src="{% static 'js/eval_answers.js' %}"></script>
+<script src="{% static 'js/eval_books.js' %}"></script>
+{% endblock %}
