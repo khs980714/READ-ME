@@ -20,6 +20,10 @@ class Area(models.TextChoices):
     ANALYZER = Role.ANALYZER.value, Role.ANALYZER.label
     CLASSIFIER = Role.CLASSIFIER.value, Role.CLASSIFIER.label
     EMBEDDING = Role.EMBEDDING.value, Role.EMBEDDING.label
+    # 모델 평가 화면: 문항(정답표)은 EVAL 하나, 실행 기록은 분석·임베딩으로 나뉨. 채점은 evaluation.py
+    EVAL = "eval", "모델 평가"
+    EVAL_ANALYZER = "eval_analyzer", "질문 분석 평가"
+    EVAL_EMBEDDING = "eval_embedding", "임베딩 검색 평가"
 
 
 class DevSetting(models.Model):
@@ -27,6 +31,8 @@ class DevSetting(models.Model):
 
     model.<role>    {"provider": "nvidia", "model": "..."}  없으면 .env 기본값
     chat.streaming  true / false                            없으면 false
+    eval.columns    ["intent", "keywords", ...]             모델 평가에서 채점할 항목
+    eval.rules      {"intent": "any"}                       any = 하나만 맞으면 됨, 없으면 all (모두)
     """
 
     key = models.CharField(max_length=50, primary_key=True)
@@ -81,6 +87,8 @@ class BenchmarkCase(models.Model):
       analyzer    {"intent": "level_based"}
       classifier  {"difficulty": "입문"}            input은 "제목\\n소개"
       answer      {"contains": ["정보처리기사"]}     응답에 모두 들어 있어야 할 말
+      eval        {"answers"?: {"keywords": [["Colab", "코랩"], ["머신러닝"]], ...}, "book_codes"?: [...], "holdout"?: true}
+                  answers의 안쪽 목록은 같은 말. 정답이 없는 항목은 키를 넣지 않음
     """
 
     role = models.CharField(max_length=20, choices=Area.choices)
