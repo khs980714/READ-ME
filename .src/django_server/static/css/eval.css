@@ -97,7 +97,7 @@
 .ev-bar-name { flex: 0 0 auto; white-space: nowrap; }
 .ev-bar-track { flex: 1; min-width: 20px; height: 12px; display: flex; }
 .ev-bar-track span { border-radius: 0 4px 4px 0; background: #6f60b8; }
-.ev-bars strong { flex: 0 0 20px; text-align: right; }
+.ev-bars strong { flex: 0 0 28px; text-align: right; white-space: nowrap; }
 
 /* 채점할 항목 · 필터 */
 .ev-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
