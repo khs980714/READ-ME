@@ -1,0 +1,6 @@
+{# 개발자 페이지 공통 메뉴. active: 지금 화면 (주소의 #로 바뀌는 화면은 devtools.js가 표시) #}
+<nav class="dv-nav" aria-label="개발자 메뉴">
+  <a href="{% url 'devtools:index' %}#manage" data-tab="manage">운영</a>
+  <a href="{% url 'devtools:eval' %}" {% if active == "eval" %}aria-current="page"{% endif %}>모델 평가</a>
+  <a href="{% url 'devtools:index' %}#benchmark" data-tab="benchmark">벤치마크</a>
+</nav>

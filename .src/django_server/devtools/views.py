@@ -1,4 +1,4 @@
-"""개발자 페이지 (관리자 전용) — 관리 · 서버 상태 · 모델 벤치마크 탭.
+"""개발자 페이지 (관리자 전용) — 운영(모델·서비스 상태) · 벤치마크.
 
 화면은 templates/devtools/index.html 하나이고, 탭 내용은 아래 JSON API로 채웁니다 (static/js/devtools.js).
 """
@@ -52,6 +52,7 @@ def index(request):
         "roles": [{"id": r.value, "label": r.label, "kind": "embedding" if r == Role.EMBEDDING else "llm"} for r in Role],
         "areas": [{"id": a.value, "label": a.label,
                    "metrics": [{"key": k, "label": label, "format": f} for k, label, f in benchmark.METRICS[a]]} for a in benchmark.AREAS],
+        "bench_areas": [a.value for a in benchmark.SCREEN_AREAS],
         "flow_roles": [r.value for r in benchmark.FLOW_ROLES],
         "nodes": benchmark.NODES,
         "formats": [{"id": v, "label": label} for v, label in benchmark.FORMATS.items()],
@@ -60,7 +61,7 @@ def index(request):
     }})
 
 
-# ── 관리 ──────────────────────────────────────────────────────
+# ── 운영: 모델 ──────────────────────────────────────────────────────
 
 @require_GET
 @admin_api
@@ -117,7 +118,7 @@ def _embedding_problem(provider: str, model: str) -> str:
     return ""
 
 
-# ── 서버 상태 ─────────────────────────────────────────────────
+# ── 운영: 상태 ─────────────────────────────────────────────────
 
 def _health_json(h: ModelHealth) -> dict:
     return {"role": h.role, "label": Role(h.role).label, "provider": h.provider, "model": h.model, "ok": h.ok,
@@ -148,7 +149,7 @@ def api_status_check(request):
     return JsonResponse(_models_json())
 
 
-# ── 모델 벤치마크 ─────────────────────────────────────────────
+# ── 벤치마크 ─────────────────────────────────────────────
 
 def _run_json(r: BenchmarkRun) -> dict:
     return {"id": r.pk, "role": r.role, "provider": r.provider, "model": r.model, "role_models": r.role_models,

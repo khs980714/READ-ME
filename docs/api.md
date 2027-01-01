@@ -21,7 +21,7 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 | `/stats/` | 매니저 | 통계 |
 | `/manage/` · `/manage/add/` · `/manage/<pk>/edit/` | 매니저 | 도서 관리 · 추가 · 수정 |
 | `/pipeline/` | 매니저 | 데이터 관리 (수집·분류·임베딩 작업) |
-| `/dev/` | 관리자 | 개발자 (관리 · 서버 상태 · 모델 벤치마크 · 벤치마크 기록 탭) |
+| `/dev/` | 관리자 | 개발자. `#manage` 운영(모델 선택·점검, 서비스 상태, 스트리밍), `#benchmark/<results·run·cases·history>/<분야>` 벤치마크 |
 | `/members/` · `/members/courses/` · `/members/usage/` | 관리자 | 계정 관리 · 교육과정 편집 · 개인별 AI 챗봇 사용량(토큰, `?period=today|7d|30d|all`) (`/accounts/manage/`, `/accounts/courses/`는 리다이렉트) |
 | `/accounts/login/` | Discord 로그인 | 관리자 로그인 |
 | `/accounts/onboarding/` | Discord 로그인 | 최초 가입 시 교육과정·기수 선택 |

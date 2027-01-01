@@ -4,6 +4,7 @@
 {% block title %}모델 평가 — READ:ME{% endblock %}
 
 {% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/devtools.css' %}">
 <link rel="stylesheet" href="{% static 'css/eval.css' %}">
 {% endblock %}
 
@@ -14,6 +15,7 @@
   <div class="ev-notice" id="evNotice" role="alert" hidden></div>
 
   <div id="evMain">
+    {% include "devtools/_nav.html" with active="eval" %}
     <div class="ev-top">
       <h1 class="ev-h1">모델 평가</h1>
       <div class="ev-controls">
