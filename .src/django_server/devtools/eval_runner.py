@@ -48,6 +48,11 @@ def cases_for(role: str) -> list[BenchmarkCase]:
     return [c for c in BenchmarkCase.objects.filter(role=Area.EVAL, is_active=True) if has_answer(c, role)]
 
 
+def keywords_of(case: BenchmarkCase) -> list[str]:
+    """순위 규칙에 넣는 키워드 (같은 말은 첫 번째 것)."""
+    return [alts[0] for alts in case.expected.get("answers", {}).get("keywords", [])]
+
+
 # ── 호출 ──────────────────────────────────────────────────────
 
 def _check_running(run: BenchmarkRun) -> None:
@@ -122,7 +127,7 @@ def _embedding_step(run: BenchmarkRun):
         found, ms = embed(run.provider, run.model, [case.input], "query", normalize=True)
         q = benchmark._normalize(found[0])
         ranked = sorted(((pk, sum(map(mul, q, v))) for pk, v in vectors.items()), key=lambda x: -x[1])
-        keywords = [alts[0] for alts in case.expected.get("answers", {}).get("keywords", [])]
+        keywords = keywords_of(case)
         return {"ranked": ranked, "rules": _call(run, client.rank, case.input, keywords, ranked, pace=False), "keywords": keywords}, ms
     return step
 

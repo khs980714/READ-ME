@@ -1,7 +1,7 @@
 /* 모델 평가 — 공통 상태 · 저장 · 화면 전환 · 모델 선택 · 실행 (templates/devtools/eval.html, API: devtools/eval_views.py)
  *
  * 화면은 주소의 #으로 바뀜: #answers #books/<id> #analysis #analysis/<id> #embedding #embedding/<id>
- * 각 화면은 Eval.views[이름] = { show(id, view), leave?() }로 등록함 (eval_answers.js, eval_books.js, eval_analysis.js). show가 Promise를 주면 다 그린 뒤 스크롤을 맞춤.
+ * 각 화면은 Eval.views[이름] = { show(id, view), leave?() }로 등록함 (eval_answers.js, eval_books.js, eval_analysis.js, eval_embedding.js). show가 Promise를 주면 다 그린 뒤 스크롤을 맞춤.
  */
 window.Eval = (function () {
   "use strict";

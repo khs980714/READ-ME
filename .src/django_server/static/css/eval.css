@@ -173,6 +173,52 @@
 .ev-raw { flex: 2 1 min(380px, 100%); min-width: 0; }
 .ev-raw pre { max-height: 560px; padding: 18px 20px; border-radius: 10px; background: #242033; color: #f1eefb; font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: 13px; line-height: 1.7; letter-spacing: 0; white-space: pre-wrap; word-break: break-word; overflow-y: auto; }
 
+/* 임베딩 검색 결과 · 조회 순위 */
+.ev-embed { min-width: 960px; }
+.ev-legend { gap: 8px 18px; font-size: 14px; }
+.ev-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.ev-legend > span::before { content: ""; width: 12px; height: 12px; border-radius: 2px; background: var(--primary); }
+.ev-legend > .is-mixed::before { background: #c9780c; }
+.ev-switch { border: 1px solid var(--ev-edge); border-radius: 8px; background: var(--surface); display: inline-flex; overflow: hidden; }
+.ev-switch button { min-height: 42px; padding: 0 14px; border: 0; background: none; color: var(--ev-sub); font-size: 14px; white-space: nowrap; }
+.ev-switch button[aria-pressed="true"] { background: #efebfa; color: #43358a; font-weight: 700; }
+#eval .ev-switch button:focus-visible { outline-offset: -3px; }
+.ev-ranks tr > :first-child { position: sticky; left: 0; z-index: 1; width: 300px; }
+.ev-ranks tbody tr > :first-child { background: var(--surface); }
+.ev-ranks .ev-open { min-height: 0; padding: 4px 0 2px; }
+.ev-table tbody .ev-rank-cell { padding: 12px 16px; }
+.ev-ratio { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.ev-ratio > strong { font-size: 18px; }
+.ev-ratio > strong.is-mid { color: #6f4200; }
+.ev-ratio > strong.is-low { color: #971b1b; }
+.ev-ratio > :nth-child(3) { margin-left: auto; }
+.ev-strip { height: 12px; margin-top: 7px; border-radius: 2px; }
+.ev-need { color: #423d52; }
+.ev-rank-cols { padding-bottom: 8px; display: flex; align-items: flex-start; gap: 16px; overflow-x: auto; }
+.ev-rank-col { flex: 1 0 300px; min-width: 0; border: 1px solid var(--ev-line); border-radius: 10px; background: var(--surface); font-variant-numeric: tabular-nums; overflow: hidden; }
+.ev-rank-head { padding: 18px 20px 16px; border-bottom: 1px solid var(--ev-line); }
+.ev-rank-head h3 { font-size: 16px; }
+.ev-rank-head .ev-ratio { margin-top: 6px; gap: 0 10px; font-size: 14px; }
+.ev-rank-head .ev-ratio > strong { font-size: 32px; line-height: 1.15; letter-spacing: -0.8px; }
+.ev-rank-head .ev-ratio > :nth-child(2), .ev-rank-head .ev-ratio > span > strong { font-size: 17px; font-weight: 600; }
+.ev-rank-head .ev-strip { height: 14px; margin-top: 10px; }
+.ev-rank-head p { margin-top: 10px; color: #423d52; font-size: 14px; }
+.ev-rank-col ol { list-style: none; font-size: 14px; }
+.ev-rank-col li { min-height: 44px; padding: 8px 20px; border-bottom: 1px solid #efedf5; display: flex; align-items: center; gap: 12px; }
+.ev-rank-col li:last-child { border-bottom: 0; }
+.ev-rank { flex: 0 0 24px; color: var(--ev-sub); font-weight: 700; }
+.ev-dot { flex: 0 0 8px; height: 8px; border-radius: 2px; background: var(--primary); }
+.ev-rank-title { flex: 1; min-width: 0; line-height: 1.4; }
+.ev-rank-col .is-ok .ev-rank-title { font-weight: 600; }
+.ev-rank-col .is-mixed { background: #fff6e8; }
+.ev-rank-col .is-mixed .ev-dot { background: #c9780c; }
+.ev-rank-col .is-after { background: #fafafa; color: #6d687c; }
+.ev-rank-col .is-after .ev-dot { background: #cfcbd9; }
+.ev-rank-sub { color: #6f4200; font-size: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
+.ev-rank-sub button { min-height: 28px; border: 0; background: none; color: var(--primary); font-size: 13px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.ev-rank-col .ev-rank-end { min-height: 0; padding: 10px 20px; background: var(--primary); color: #fff; font-weight: 600; justify-content: space-between; }
+.ev-rank-col .ev-rank-more { justify-content: center; }
+
 /* 정답표 */
 .ev-sheet { min-width: 1240px; }
 .ev-sheet thead th { padding: 14px 8px 8px 12px; font-size: 15px; }

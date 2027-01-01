@@ -342,6 +342,25 @@ def api_eval_analysis_case(request, case_id):
     return JsonResponse(eval_results.analysis_case(case))
 
 
+def _by(request) -> str:
+    return "rules" if request.GET.get("by") == "rules" else "vector"
+
+
+@require_GET
+@admin_api
+def api_eval_embedding(request):
+    """모델 비교와 질문별 비율. ?by=vector(임베딩만) 또는 rules(규칙 적용). strip: 1 = 정답, 0 = 섞인 도서."""
+    return JsonResponse(eval_results.embedding(_by(request)))
+
+
+@require_GET
+@admin_api
+def api_eval_embedding_case(request, case_id):
+    if (case := _active_case(case_id)) is None:
+        return _error("질문을 찾을 수 없습니다.", 404)
+    return JsonResponse(eval_results.embedding_case(case, _by(request)))
+
+
 # ── 실행 ──────────────────────────────────────────────────────
 
 def _targets(raw) -> list[tuple[str, str]] | None:
