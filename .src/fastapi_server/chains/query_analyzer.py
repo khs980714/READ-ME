@@ -3,6 +3,7 @@
 LLM 실패 시에도 대화가 끊기지 않도록 정규식 기반 최소 분석으로 대체합니다.
 """
 
+import hashlib
 import logging
 import re
 from collections.abc import Callable, Iterable
@@ -28,6 +29,8 @@ _PROMPT = render_prompt(load_prompt_file("analyzer.md"), {
     "levels": " | ".join(LEVELS),
 })
 ANALYZER_PROMPT_VERSION = prompt_version(_PROMPT)
+# 평가 기록용: 버전 글자를 올리지 않고 프롬프트만 고쳐도 달라지게 내용의 해시를 붙임
+ANALYZER_PROMPT_ID = f"{ANALYZER_PROMPT_VERSION}+{hashlib.sha256(_PROMPT.encode()).hexdigest()[:8]}"
 
 _LIST_RE = re.compile(r"(?:도서|책)\s*(?:조회|목록)|조회|(?:도서|책)\s*(?:이\s*)?있(?:어|나요|나|습니까|는지)|보여")
 # "순서대로·뭐부터" — LLM이 wants_order를 놓쳐도 단계형(roadmap)으로 답하도록 보완
@@ -80,11 +83,15 @@ def _complete(analysis: QueryAnalysis, question: str) -> QueryAnalysis:
     return analysis
 
 
-async def analyze_with_llm(question: str, history: list[dict]) -> QueryAnalysis:
-    """LLM 분석만 (실패하면 예외). 벤치마크는 규칙 대체 없이 모델 실력만 보려고 이 함수를 씀."""
+async def analyze_with_raw(question: str, history: list[dict]) -> tuple[QueryAnalysis, dict]:
+    """LLM 분석만 (실패하면 예외). (서비스가 쓰는 분석, 모델이 낸 JSON 그대로) — 평가는 규칙이 고치기 전 값도 봄."""
     prompt = render_prompt(_PROMPT, {"history": _format_history(history), "question": question})
     data = await invoke_json("analyzer", [HumanMessage(content=prompt)])
-    return _complete(QueryAnalysis.model_validate(data), question)
+    return _complete(QueryAnalysis.model_validate(data), question), data
+
+
+async def analyze_with_llm(question: str, history: list[dict]) -> QueryAnalysis:
+    return (await analyze_with_raw(question, history))[0]
 
 
 async def analyze_question(question: str, history: list[dict],

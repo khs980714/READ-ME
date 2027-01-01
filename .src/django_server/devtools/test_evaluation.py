@@ -68,9 +68,16 @@ class StoredResultTest(TestCase):
     def test_unknown_raw_intent_and_format_error_are_wrong(self):
         r = self.answer({"analysis": {"intent": "specific_search"}, "raw": {"intent": "recommend"}})
         self.assertEqual(self.score(r), (0, 3))
-        r.output = {}
+        r.output = {"nth": 1, "format_error": True}
         r.save()
         self.assertEqual(self.score(r), (0, 3))
+
+    def test_intent_fixed_by_rule_is_graded_by_raw(self):
+        """"코랩 책 찾아줘"는 서비스가 keyword_search로 고치지만, 모델은 specific_search로 답한 것."""
+        self.case.expected = {"answers": {"intent": [["keyword_search"]]}}
+        self.case.save()
+        r = self.answer({"analysis": {"intent": "keyword_search"}, "raw": {"intent": "specific_search"}})
+        self.assertEqual(self.score(r), (0, 1))
 
     def test_embedding(self):
         r = self.save(Area.EVAL_EMBEDDING, {"ranked": [[1, 0.9], [2, 0.8], [3, 0.5529]], "rules": [1, 3, 2]})

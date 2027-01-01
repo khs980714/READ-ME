@@ -250,5 +250,6 @@ INTERNAL_API_TOKEN = os.getenv("INTERNAL_API_TOKEN", "")
 LOCAL_MODEL_URL = os.getenv("LOCAL_MODEL_URL", "http://local_models:8002").rstrip("/")
 # 모델 이상·복구 알림을 보낼 Discord 웹훅 주소. 비우면 알림을 보내지 않고 로그만 남김
 DISCORD_ALERT_WEBHOOK_URL = os.getenv("DISCORD_ALERT_WEBHOOK_URL", "")
+EVAL_CALL_INTERVAL_SEC = float(os.getenv("EVAL_CALL_INTERVAL_SEC", "2"))    # 모델 평가의 호출 사이 간격(초)
 CHAT_MODEL_TIMEOUT = float(os.getenv("CHAT_MODEL_TIMEOUT", "60"))      # 챗봇 응답 대기 상한(초)
 

@@ -238,8 +238,8 @@ def _result_json(r) -> dict:
 @require_GET
 @admin_api
 def api_benchmark_history(request):
-    """지난 기록 전부 (최근 순). ?role= 분야, ?q= 모델 이름, ?page="""
-    runs = BenchmarkRun.objects.filter(status=BenchmarkRun.Status.DONE).order_by("-finished_at", "-id")
+    """지난 기록 전부 (최근 순). ?role= 분야, ?q= 모델 이름, ?page=  모델 평가(eval*)는 별도 화면이라 뺌."""
+    runs = BenchmarkRun.objects.filter(status=BenchmarkRun.Status.DONE, role__in=benchmark.AREAS).order_by("-finished_at", "-id")
     if role := request.GET.get("role"):
         runs = runs.filter(role=role)
     if q := request.GET.get("q", "").strip():

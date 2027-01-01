@@ -63,7 +63,9 @@ def redact(text: str) -> str:
 
 def describe_error(exc: BaseException) -> tuple[str, str]:
     """예외 → (에러 코드, 설명). 서버 상태 화면과 Discord 알림에 그대로 표시."""
-    if isinstance(exc, openai.APIStatusError):
+    if isinstance(exc, openai.BadRequestError) and exc.code == "json_validate_failed":
+        code = "FORMAT"     # Groq: 모델이 JSON 형식을 지키지 못하면 400으로 알려 줌 (요청이 잘못된 것이 아님)
+    elif isinstance(exc, openai.APIStatusError):
         code = f"HTTP {exc.status_code}"
     elif isinstance(exc, (openai.APITimeoutError, httpx.TimeoutException, TimeoutError)):
         return "TIMEOUT", "제한 시간 안에 응답이 없습니다"

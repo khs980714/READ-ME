@@ -5,6 +5,7 @@ LLM / Embedding 클라이언트 (모든 공급자를 OpenAI 호환 API로 호출
 """
 
 import logging
+from contextvars import ContextVar
 from functools import lru_cache
 
 from langchain_openai import ChatOpenAI
@@ -38,6 +39,9 @@ def _truncate(text: str, max_chars: int = _MAX_EMBED_CHARS) -> str:
     return truncated
 
 
+# 실패했을 때 라이브러리가 곧바로 다시 보내는 횟수. 평가는 0 (429에 바로 다시 보내면 챗봇과 나눠 쓰는 한도를 더 씀)
+llm_retries: ContextVar[int] = ContextVar("llm_retries", default=1)
+
 # 역할별 (temperature, max_tokens)
 _LLM_PARAMS = {"answer": (0.3, 2048), "analyzer": (0.0, 512), "classifier": (0.3, 2048)}
 
@@ -48,11 +52,11 @@ def get_llm(role: str = "answer") -> ChatOpenAI:
     role: "answer"(답변 작성기) · "analyzer"(질문 분석기) · "classifier"(난이도·카테고리·동의어 분류)
     """
     ref = get_model(role)
-    return _build_llm(ref.provider, ref.model, *_LLM_PARAMS[role])
+    return _build_llm(ref.provider, ref.model, *_LLM_PARAMS[role], llm_retries.get())
 
 
 @lru_cache(maxsize=32)
-def _build_llm(provider_id: str, model: str, temperature: float, max_tokens: int) -> ChatOpenAI:
+def _build_llm(provider_id: str, model: str, temperature: float, max_tokens: int, max_retries: int) -> ChatOpenAI:
     provider = _provider(provider_id)
     extra = {}
     if provider_id == "nvidia":   # 다른 공급자는 모르는 필드를 거부하므로 NIM에만 보냄
@@ -64,7 +68,7 @@ def _build_llm(provider_id: str, model: str, temperature: float, max_tokens: int
         temperature=temperature,
         max_tokens=max_tokens,
         timeout=45,
-        max_retries=1,
+        max_retries=max_retries,
         stream_usage=True,        # 스트리밍 응답에서도 토큰 사용량을 받음
         **extra,
     )

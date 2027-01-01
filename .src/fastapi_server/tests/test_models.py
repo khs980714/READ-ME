@@ -66,6 +66,12 @@ class ProviderTest(unittest.TestCase):
         err = openai.NotFoundError("없음", response=httpx.Response(404, request=req), body=None)
         self.assertEqual(providers.describe_error(err)[0], "HTTP 404")
 
+    def test_groq_json_failure_is_format_error(self):
+        """Groq는 모델이 JSON을 못 만들면 400을 줌 → 쓸 수 없는 모델(다른 400)과 구분."""
+        resp = httpx.Response(400, request=httpx.Request("POST", "http://x"))
+        for code, want in (("json_validate_failed", "FORMAT"), ("model_decommissioned", "HTTP 400")):
+            self.assertEqual(providers.describe_error(openai.BadRequestError("x", response=resp, body={"code": code}))[0], want)
+
     def test_api_key_is_redacted(self):
         fake = providers.Provider("x", "http://x", "secret-key-123", ("llm",))
         with mock.patch.dict(providers.PROVIDERS, {"x": fake}):
@@ -123,6 +129,36 @@ class FlowTest(unittest.TestCase):
         from chains.search import SearchResult
         data = self._flow(ValueError("bad json"), return_value=SearchResult(format="book_cards"))
         self.assertIn("bad json", data["nodes"][0]["error"])
+
+
+class EvalRunTest(unittest.TestCase):
+    """POST /models/run·embed 를 모델 평가가 쓰는 방식."""
+
+    def post(self, path, **body):
+        return TestClient(main.app).post(f"/models/{path}", headers=HEADERS, json={"provider": "nvidia", "model": "m", **body}).json()
+
+    def test_analyzer_returns_raw_and_normalizes_question(self):
+        raw = {"intent": "recommend", "keywords": ["Django"]}
+        seen = {}
+
+        async def invoke(role, messages):
+            seen.update(prompt=messages[0].content, retries=llm.llm_retries.get())
+            return raw
+        with mock.patch("chains.query_analyzer.invoke_json", new=invoke):
+            out = self.post("run", role="analyzer", input="django 입문", retry=False)["output"]
+            self.assertEqual(seen["retries"], 0)
+            self.post("run", role="analyzer", input="django 입문")
+            self.assertEqual(seen["retries"], 1)        # 다음 요청에는 남지 않음
+        self.assertIn("DJANGO 입문", seen["prompt"])
+        self.assertEqual((out["raw"], out["analysis"]["intent"], out["intent"], out["keywords"]),
+                         (raw, "specific_search", "specific_search", ["Django"]))
+        self.assertRegex(out["prompt_version"], r"^analyzer-[\d-]+\+[0-9a-f]{8}$")
+
+    def test_embed_normalizes_only_when_asked(self):
+        with mock.patch("routers.models.embed_texts", new=mock.AsyncMock(return_value=[[1.0]])) as embed:
+            self.post("embed", texts=["aws 책"], input_type="query", normalize=True)
+            self.post("embed", texts=["aws 책"], input_type="query")
+        self.assertEqual([c.args[1] for c in embed.call_args_list], [["AWS 책"], ["aws 책"]])
 
 
 class EmbeddingTest(unittest.TestCase):

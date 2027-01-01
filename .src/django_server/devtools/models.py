@@ -117,6 +117,8 @@ class BenchmarkRun(models.Model):
     전체 흐름은 역할마다 모델이 있어 role_models에 {"analyzer": {"provider", "model"}, ...}로 넣고, model에는 합친 이름을 둡니다.
     """
 
+    # 모델 평가(eval_analyzer·eval_embedding)의 metrics: reps 응답 횟수, prompt_version, ms 중앙값, errors 못 받은 응답 수,
+    # dead=True면 이어서 실행할 수 없음. failed인데 dead가 없으면 중지했거나 끊긴 것이라 이어서 실행할 수 있음
     class Status(models.TextChoices):
         QUEUED = "queued", "대기"
         RUNNING = "running", "진행 중"
@@ -149,7 +151,12 @@ class BenchmarkRun(models.Model):
 
 
 class BenchmarkResult(models.Model):
-    """기록 1줄에 이어지는 질문 1개의 응답. 문항을 나중에 고치거나 지워도 그대로 남게 입력·기대 결과를 복사해 둠."""
+    """기록 1줄에 이어지는 질문 1개의 응답. 문항을 나중에 고치거나 지워도 그대로 남게 입력·기대 결과를 복사해 둠.
+
+    모델 평가는 점수(ok)를 저장하지 않고, 응답만 아래 형식으로 둡니다 (채점은 evaluation.py).
+      eval_analyzer   {"nth": 1, "analysis": {...}, "raw": {모델이 낸 그대로}}   형식 오류면 {"nth": 1, "format_error": true}
+      eval_embedding  {"nth": 1, "ranked": [[book_list_id, 유사도], ...], "rules": [book_list_id, ...], "keywords": [...]}
+    """
 
     run = models.ForeignKey(BenchmarkRun, on_delete=models.CASCADE, related_name="results")
     case = models.ForeignKey(BenchmarkCase, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")

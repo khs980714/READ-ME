@@ -65,8 +65,10 @@ def sync_local(force: bool = False) -> bool:
         return False
 
 
-def embed(provider: str, model: str, texts: list[str], input_type: str) -> tuple[list[list[float]], int]:
-    data = _call("POST", "embed", {"provider": provider, "model": model, "texts": texts, "input_type": input_type}, 260)
+def embed(provider: str, model: str, texts: list[str], input_type: str, normalize: bool = False) -> tuple[list[list[float]], int]:
+    """normalize: 질문을 서비스와 같은 함수로 다듬은 뒤 임베딩 (모델 평가)."""
+    data = _call("POST", "embed", {"provider": provider, "model": model, "texts": texts, "input_type": input_type,
+                                   "normalize": normalize}, 260)
     return data["vectors"], data["latency_ms"]
 
 
@@ -83,6 +85,7 @@ def rank(question: str, keywords: list[str], vector: list[tuple[int, float]]) ->
     return _call("POST", "rank", {"question": question, "keywords": keywords, "vector": vector}, 30)["ranked"]
 
 
-def run(role: str, provider: str, model: str, text: str) -> tuple[dict, int]:
-    data = _call("POST", "run", {"role": role, "provider": provider, "model": model, "input": text}, 150)
+def run(role: str, provider: str, model: str, text: str, retry: bool = True) -> tuple[dict, int]:
+    """retry=False: 실패했을 때 FastAPI가 곧바로 다시 보내지 않음 (평가는 기다렸다가 다시 보냄)."""
+    data = _call("POST", "run", {"role": role, "provider": provider, "model": model, "input": text, "retry": retry}, 150)
     return data["output"], data["latency_ms"]
