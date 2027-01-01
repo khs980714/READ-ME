@@ -2,6 +2,8 @@
 (function () {
   "use strict";
 
+  const { el, when, providerName } = DevTools;      // devtools_common.js
+
   const root = document.getElementById("devtools");
   const config = JSON.parse(document.getElementById("devtools-config").textContent);
   const $ = (id) => document.getElementById(id);
@@ -15,37 +17,8 @@
   let asked = null;            // 방금 실행한 질문 하나의 기록 id
 
   // ── 공통 ──────────────────────────────────────────────────
-  async function api(path, method, body) {
-    const opts = { method: method || "GET", headers: {}, credentials: "same-origin" };
-    if (opts.method !== "GET") opts.headers["X-CSRFToken"] = root.dataset.csrf;
-    if (body) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
-    let res, data = null;
-    try { res = await fetch(root.dataset.api + path, opts); } catch (e) { throw new Error("서버에 연결하지 못했습니다."); }
-    try { data = await res.json(); } catch (e) { /* 본문 없음 */ }
-    if (!res.ok || !data) throw new Error((data && data.error) || "요청에 실패했습니다 (HTTP " + res.status + ").");
-    return data;
-  }
-
-  /** el("p", {class: "x", onclick: f}, 자식...) — 문자열 자식은 항상 텍스트로 넣음 */
-  function el(tag, attrs, ...children) {
-    const node = document.createElement(tag);
-    Object.entries(attrs || {}).forEach(([k, v]) => {
-      if (v === false || v == null) return;
-      if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
-      else if (k in node && typeof v !== "string") node[k] = v;
-      else node.setAttribute(k, v);
-    });
-    node.append(...children.flat(2).filter((c) => c != null && c !== ""));
-    return node;
-  }
-
-  function notice(text, isError) {
-    const n = $("dvNotice");
-    n.hidden = !text;
-    n.textContent = text || "";
-    n.classList.toggle("is-error", Boolean(isError));
-    if (text) n.scrollIntoView({ block: "nearest" });
-  }
+  const api = DevTools.makeApi(root);
+  const notice = DevTools.makeNotice($("dvNotice"));
 
   /** 버튼을 잠그고 작업 실행. 실패하면 위쪽 안내에 표시 */
   async function busy(button, label, fn) {
@@ -57,12 +30,6 @@
     button.disabled = false;
     button.textContent = text;
   }
-
-  function when(iso) {
-    return new Date(iso).toLocaleString("ko-KR", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Seoul" });
-  }
-
-  const providerName = (id) => ({ local: "Local", nvidia: "NVIDIA NIM", groq: "Groq" }[id] || id);
 
   async function loadCatalog(force) {
     if (!catalog || force) catalog = await api("catalog/");
@@ -668,14 +635,14 @@
   const TABS = { manage: showManage, status: showStatus, benchmark: showBenchmark, history: showHistory };
   function run(fn) { notice(""); fn().catch((e) => notice(e.message, true)); }
   function openTab(name) {
-    root.querySelectorAll(".dv-tab").forEach((t) => {
+    root.querySelectorAll(".dv-tab[data-tab]").forEach((t) => {
       const on = t.dataset.tab === name;
       t.setAttribute("aria-selected", String(on));
       $("panel-" + t.dataset.tab).hidden = !on;
     });
     run(TABS[name]);
   }
-  root.querySelectorAll(".dv-tab").forEach((t) => t.addEventListener("click", () => {
+  root.querySelectorAll(".dv-tab[data-tab]").forEach((t) => t.addEventListener("click", () => {
     history.replaceState(null, "", "#" + t.dataset.tab);
     openTab(t.dataset.tab);
   }));

@@ -218,3 +218,59 @@ class EvalApiTest(AuthTestCase):
         self.assertEqual(self.client.get(reverse("devtools:index")).status_code, 200)
         self.assertEqual(self.client.get(reverse("devtools:api_benchmark_history")).json()["runs"], [])
         self.assertEqual(self.client.get(reverse("devtools:api_benchmark"), {"role": "eval"}).status_code, 400)
+
+
+@override_settings(ADMIN_DISCORD_USERNAMES=ADMIN_NAMES)
+class EvalPageTest(AuthTestCase):
+    """화면과 정답표 편집용 API (붙여넣기, 도서 선택)."""
+
+    def setUp(self):
+        self.login_admin()
+        self.books = [make_book("D-901", "파이썬 입문"), make_book("D-902", "Python 웹")]
+        Category.objects.get_or_create(name="데이터베이스")
+
+    def post(self, name, data):
+        return self.client.post(reverse(f"devtools:{name}"), json.dumps(data), content_type="application/json")
+
+    def test_admin_only(self):
+        self.assertContains(self.client.get(reverse("devtools:eval")), "eval-config")
+        self.assertContains(self.client.get(reverse("devtools:index")), reverse("devtools:eval"))
+        self.client.cookies.clear()
+        self.login_discord(self.manager)
+        self.assertDenied(reverse("devtools:eval"))
+        self.assertEqual(self.client.get(reverse("devtools:api_eval_books")).status_code, 403)
+        self.assertEqual(self.post("api_eval_bulk", {"text": "a\tb"}).status_code, 403)
+
+    def test_paste_matches_columns_by_title(self):
+        text = '질문\t분야\t키워드\t도서 코드\r\n"두 줄\n질문"\t데이터베이스\tSQL / 에스큐엘, UX/UI\td-901, D-902\r\n\r\n모르는 분야\t요리\t\t\n없는 책\t\t\tX-1\n\t데이터베이스\t\t\n'
+        data = self.post("api_eval_bulk", {"text": text, "columns": ["intent"]}).json()
+        self.assertEqual([(c["input"], c["answers"], [b[1] for b in c["books"]]) for c in data["added"]],
+                         [("두 줄\n질문", {"domains": [["데이터베이스"]], "keywords": [["SQL", "에스큐엘"], ["UX/UI"]]}, ["D-901", "D-902"])])
+        self.assertEqual([p["line"] for p in data["problems"]], [4, 5, 6])
+        self.assertIn("요리", data["problems"][0]["reason"])
+        self.assertIn("X-1", data["problems"][1]["reason"])
+
+    def test_paste_without_titles_uses_shown_columns(self):
+        data = self.post("api_eval_bulk", {"text": "a\t수준별 추천\tD-901\nb\n a \t수준별 추천\nc\t없는 의도\nd\t\t\t\t더", "columns": ["intent"]}).json()
+        self.assertEqual([c["answers"] for c in data["added"]], [{"intent": [["level_based"]]}, {}])
+        self.assertEqual([p["line"] for p in data["problems"]], [3, 4, 5])       # 같은 질문, 없는 의도, 남는 열
+        self.assertEqual(self.post("api_eval_bulk", {"text": "a", "columns": ["nope"]}).status_code, 400)
+
+    def test_books_are_searched_with_synonyms(self):
+        ids = {b.pk for b in self.books}
+        url = reverse("devtools:api_eval_books")
+        cards = {c["id"]: c for c in self.client.get(url).json()["books"]}
+        self.assertLessEqual(ids, set(cards))
+        self.assertEqual(cards[self.books[0].pk]["codes"], ["D-901"])
+        with mock.patch("devtools.eval_views.search_term_groups", return_value=[["파이썬", "Python"]]):
+            self.assertLessEqual(ids, set(self.client.get(url, {"q": "파이썬"}).json()["ids"]))
+        self.assertEqual(self.client.get(url, {"q": "D-901"}).json()["ids"], [self.books[0].pk])
+
+    def test_answer_books_outside_search_are_sent(self):
+        self.post("api_eval_cases", {"input": "q", "book_codes": ["D-901", "D-902"]})
+        self.books[0].books.update(is_active=False)
+        self.books[1].delete()
+        data = self.client.get(reverse("devtools:api_eval")).json()
+        self.assertEqual(data["cases"][0]["books"], [[self.books[0].pk, "D-901"], [None, "D-902"]])
+        self.assertEqual([b["id"] for b in data["hidden_books"]], [self.books[0].pk])
+        self.assertEqual(list(self.client.get(reverse("devtools:api_eval"), {"jobs": 1}).json()), ["jobs"])

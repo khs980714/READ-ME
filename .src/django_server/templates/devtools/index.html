@@ -18,6 +18,7 @@
     <button type="button" role="tab" class="dv-tab" id="tab-status" data-tab="status" aria-controls="panel-status">서버 상태</button>
     <button type="button" role="tab" class="dv-tab" id="tab-benchmark" data-tab="benchmark" aria-controls="panel-benchmark">모델 벤치마크</button>
     <button type="button" role="tab" class="dv-tab" id="tab-history" data-tab="history" aria-controls="panel-history">벤치마크 기록</button>
+    <a class="dv-tab" href="{% url 'devtools:eval' %}">모델 평가</a>
   </div>
   <p class="dv-notice" id="dvNotice" role="status" hidden></p>
 
@@ -131,5 +132,6 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{% static 'js/devtools_common.js' %}"></script>
 <script src="{% static 'js/devtools.js' %}"></script>
 {% endblock %}

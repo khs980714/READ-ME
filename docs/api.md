@@ -157,8 +157,10 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 | GET `/dev/api/benchmark/books/` | 문항의 정답으로 고를 수 있는 도서 `{books: [{codes, title, author, difficulty, thumbnail}]}` |
 | GET·POST `/dev/api/benchmark/cases/` | 문항 목록 / 추가 `{role, input, expected}` |
 | PATCH·DELETE `/dev/api/benchmark/cases/<id>/` | 문항 수정 / 삭제 |
-| GET `/dev/api/eval/` | 모델 평가: 질문 `cases`, 채점 설정 `settings`, 끝나지 않았거나 멈춘 실행 `jobs` |
+| GET `/dev/api/eval/` | 모델 평가: 질문 `cases`, 채점 설정 `settings`, 끝나지 않았거나 멈춘 실행 `jobs`. `?jobs=1`이면 `jobs`만 |
 | POST `/dev/api/eval/cases/` · PATCH·DELETE `…/<id>/` | 질문 추가 · 수정 · 삭제 `{input, answers: {항목: [[같은 말, …], …]}, book_codes}`. PATCH는 보낸 항목만 바꾸고, 삭제는 `is_active: true`로 되돌릴 수 있음 |
+| POST `/dev/api/eval/cases/bulk/` | 스프레드시트에서 복사한 표로 여러 질문 추가 `{text, columns}` → `{added, problems: [{line, input, reason}]}` |
+| GET `/dev/api/eval/books/` | 정답으로 고를 수 있는 도서 (종 단위). `?q=`면 동의어까지 찾은 `ids`만 |
 | PATCH `/dev/api/eval/settings/` | 채점할 항목과 방식 `{columns, rules: {항목: "all" 또는 "any"}}` |
 | POST `/dev/api/eval/runs/` | 평가 시작(202) `{analyzers, embeddings: [{provider, model}], reps}`. 분석 호출이 300건을 넘으면 409와 `confirm: {calls, seconds}` → `confirmed: true`로 다시 보냄 |
 | POST `/dev/api/eval/runs/<id>/stop/` · `…/resume/` | 중지 · 이어서 실행 (받은 응답은 다시 요청하지 않음) |

@@ -7,6 +7,7 @@ app_name = "devtools"
 # 개발자 페이지 (관리자 전용)
 urlpatterns = [
     path("", views.index, name="index"),
+    path("eval/", eval_views.page, name="eval"),
     path("api/catalog/", views.api_catalog, name="api_catalog"),
     path("api/settings/", views.api_settings, name="api_settings"),
     path("api/status/", views.api_status, name="api_status"),
@@ -19,6 +20,8 @@ urlpatterns = [
     path("api/benchmark/cases/<int:case_id>/", views.api_case, name="api_case"),
     path("api/eval/", eval_views.api_eval, name="api_eval"),
     path("api/eval/cases/", eval_views.api_eval_cases, name="api_eval_cases"),
+    path("api/eval/books/", eval_views.api_eval_books, name="api_eval_books"),
+    path("api/eval/cases/bulk/", eval_views.api_eval_bulk, name="api_eval_bulk"),
     path("api/eval/cases/<int:case_id>/", eval_views.api_eval_case, name="api_eval_case"),
     path("api/eval/settings/", eval_views.api_eval_settings, name="api_eval_settings"),
     path("api/eval/runs/", eval_views.api_eval_runs, name="api_eval_runs"),

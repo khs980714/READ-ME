@@ -1,21 +1,47 @@
-"""모델 평가 화면의 JSON API (관리자 전용) — 정답표 · 채점 설정 · 평가 실행."""
+"""모델 평가 화면 (관리자 전용) — 정답표 · 채점 설정 · 평가 실행.
+
+화면은 templates/devtools/eval.html 하나이고, 내용은 아래 JSON API로 채웁니다 (static/js/eval.js, eval_*.js).
+"""
+
+import csv
+import io
+import re
 
 from django.db import IntegrityError, transaction
 from django.http import JsonResponse
+from django.shortcuts import render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from accounts import roles
 from books.models import Book, BookList, Category
+from books.services import book_cards_payload
+from books.services.synonyms import search_term_groups
 from chat.models import ChatMessage
 
 from . import benchmark, conf, eval_runner, evaluation
 from .models import Area, BenchmarkCase, BenchmarkRun
 from .views import INPUT_MAX, _error, admin_api
 
+EXAM_TYPES = ("필기", "실기")
 ANSWERS_MAX = 20        # 항목 하나의 정답 수 (같은 말도 하나씩 셈)
 WORD_MAX = 200
 MODELS_MAX = 50         # 한 번에 고를 수 있는 종류별 모델 수
 REPS_MAX = 5
 CONFIRM_CALLS = 300     # 분석 호출이 이보다 많으면 확인을 받음
+BULK_MAX = 500          # 한 번에 붙여 넣을 수 있는 줄 수
+BOOK_HEADS = {"나와야 할 도서", "도서", "도서 코드"}
+
+
+@roles.admin_required
+def page(request):
+    options = {
+        "intent": [{"id": v, "label": label} for v, label in ChatMessage.QuestionType.choices],
+        "domains": [{"id": n, "label": n} for n in Category.objects.order_by("id").values_list("name", flat=True)],
+        "level": [{"id": v, "label": v} for v in BookList.Difficulty.values],
+        "exam_type": [{"id": v, "label": v} for v in EXAM_TYPES],
+    }
+    return render(request, "devtools/eval.html", {"config": {
+        "fields": [{"id": f, "label": label, "options": options.get(f)} for f, label in evaluation.FIELDS.items()]}})
 
 
 # ── 정답표 ────────────────────────────────────────────────────
@@ -26,7 +52,7 @@ def _allowed(field: str) -> set[str] | None:
         "intent": lambda: set(ChatMessage.QuestionType.values),
         "domains": lambda: set(Category.objects.values_list("name", flat=True)),
         "level": lambda: set(BookList.Difficulty.values),
-        "exam_type": lambda: {"필기", "실기"},
+        "exam_type": lambda: set(EXAM_TYPES),
     }.get(field, lambda: None)()
 
 
@@ -86,9 +112,40 @@ def _question(raw) -> str:
     return text
 
 
-def _case_json(c: BenchmarkCase) -> dict:
-    return {"id": c.pk, "input": c.input, "answers": c.expected.get("answers", {}), "book_codes": c.expected.get("book_codes", []),
-            "is_active": c.is_active}
+def _book_ids(cases: list[BenchmarkCase]) -> dict[str, int]:
+    """정답 도서 코드 → book_list_id."""
+    codes = {code for c in cases for code in c.expected.get("book_codes", [])}
+    return dict(Book.objects.filter(book_code__in=codes).values_list("book_code", "book_list_id"))
+
+
+def _case_json(c: BenchmarkCase, ids: dict[str, int] | None = None) -> dict:
+    """books: [[book_list_id, 도서 코드], ...]. 화면은 종 단위로 세고, 도서가 지워졌으면 id가 null."""
+    ids = _book_ids([c]) if ids is None else ids
+    return {"id": c.pk, "input": c.input, "answers": c.expected.get("answers", {}), "is_active": c.is_active,
+            "books": [[ids.get(code), code] for code in c.expected.get("book_codes", [])]}
+
+
+def _book_json(pk: int, card: dict) -> dict:
+    return {"id": pk, **{k: card[k] for k in ("codes", "code_label", "title", "author", "publisher", "difficulty", "categories", "thumbnail")}}
+
+
+def _search_cards() -> list[dict]:
+    """정답으로 고를 수 있는 도서 (검색 대상과 같은 범위), 도서 코드순."""
+    cards = book_cards_payload(list(benchmark.searchable_books().values_list("pk", flat=True)))
+    return sorted((_book_json(pk, c) for pk, c in cards.items()), key=lambda c: c["codes"][0])
+
+
+def _hidden_books(ids: dict[str, int]) -> list[dict]:
+    """정답에 있지만 검색 대상이 아닌 도서 (비활성, 소개 없음). 화면에서 모르는 사이에 빠지지 않게 함께 보냄."""
+    hidden = set(ids.values()) - set(benchmark.searchable_books().filter(pk__in=set(ids.values())).values_list("pk", flat=True))
+    books = BookList.objects.filter(pk__in=hidden).select_related("author", "publisher").prefetch_related("categories")
+    out = []
+    for b in books:
+        codes = sorted(code for code, pk in ids.items() if pk == b.pk)
+        out.append(_book_json(b.pk, {
+            "codes": codes, "code_label": codes[0], "title": b.full_title, "author": b.get_author_display(), "publisher": b.publisher.name,
+            "difficulty": b.difficulty or "", "categories": [c.name for c in b.categories.all()], "thumbnail": b.get_thumbnail_url() or ""}))
+    return out
 
 
 def _run_json(r: BenchmarkRun) -> dict:
@@ -104,9 +161,27 @@ def _settings_json() -> dict:
 @require_GET
 @admin_api
 def api_eval(request):
+    """정답표 화면에 필요한 것 전부. ?jobs=1이면 진행 중인 실행만 (3초마다 확인)."""
     benchmark.fail_interrupted()
-    return JsonResponse({"cases": [_case_json(c) for c in BenchmarkCase.objects.filter(role=Area.EVAL, is_active=True)],
-                         "settings": _settings_json(), "jobs": [_run_json(r) for r in eval_runner.jobs()]})
+    jobs = [_run_json(r) for r in eval_runner.jobs()]
+    if request.GET.get("jobs"):
+        return JsonResponse({"jobs": jobs})
+    cases = list(BenchmarkCase.objects.filter(role=Area.EVAL, is_active=True).order_by("-id"))
+    ids = _book_ids(cases)
+    return JsonResponse({"cases": [_case_json(c, ids) for c in cases], "hidden_books": _hidden_books(ids),
+                         "settings": _settings_json(), "jobs": jobs})
+
+
+@require_GET
+@admin_api
+def api_eval_books(request):
+    """도서 선택 화면의 도서. ?q=가 있으면 도서 목록과 같은 동의어로 제목·저자·도서 코드를 찾은 id만."""
+    cards = _search_cards()
+    if (q := request.GET.get("q")) is None:
+        return JsonResponse({"books": cards})
+    groups = [[t.lower() for t in g] for g in search_term_groups(q)]
+    text = {c["id"]: " ".join([c["title"], c["author"], *c["codes"]]).lower() for c in cards}
+    return JsonResponse({"ids": [pk for pk, t in text.items() if all(any(w in t for w in g) for g in groups)]})
 
 
 @require_POST
@@ -114,21 +189,92 @@ def api_eval(request):
 def api_eval_cases(request):
     """{"input", "answers"?, "book_codes"?}. 지운 질문과 같으면 그 줄을 되살리고 새 정답으로 바꿈."""
     try:
-        text = _question(request.json.get("input"))
+        case, created = add_case(request.json)
+    except DuplicateCase as exc:
+        return _error(str(exc), 409)
+    except benchmark.InvalidCase as exc:
+        return _error(str(exc))
+    return JsonResponse(_case_json(case), status=201 if created else 200)
+
+
+class DuplicateCase(benchmark.InvalidCase):
+    pass
+
+
+def add_case(data: dict) -> tuple[BenchmarkCase, bool]:
+    text = _question(data.get("input"))
+    try:
         with transaction.atomic():
             case = BenchmarkCase.objects.select_for_update().filter(role=Area.EVAL, input=text).first()
             if case and case.is_active:
-                return _error("이미 있는 질문입니다.", 409)
+                raise DuplicateCase("이미 있는 질문입니다.")
             created = case is None
             case = case or BenchmarkCase(role=Area.EVAL, input=text)
             kept = {k: v for k, v in (case.expected or {}).items() if k not in ("answers", "book_codes")}
-            case.expected, case.is_active = merge_expected(kept, request.json), True
+            case.expected, case.is_active = merge_expected(kept, data), True
             case.save()
-    except benchmark.InvalidCase as exc:
-        return _error(str(exc))
-    except IntegrityError:
-        return _error("이미 있는 질문입니다.", 409)
-    return JsonResponse(_case_json(case), status=201 if created else 200)
+    except IntegrityError as exc:
+        raise DuplicateCase("이미 있는 질문입니다.") from exc
+    return case, created
+
+
+# ── 붙여넣기 ──────────────────────────────────────────────────
+
+def _cell_answers(field: str, cell: str) -> list[list[str]]:
+    """셀 하나 → 정답. 쉼표·줄바꿈은 여러 값, 앞뒤에 공백이 있는 " / "는 같은 말 (UX/UI는 한 낱말)."""
+    codes = {label: v for v, label in ChatMessage.QuestionType.choices} if field == "intent" else {}
+    return [[codes.get(w.strip(), w.strip()) for w in re.split(r"\s+/\s+", part.strip())] for part in re.split(r"[,\n]", cell) if part.strip()]
+
+
+def parse_sheet(text: str, columns: list[str]) -> list[tuple[int, dict | str]]:
+    """스프레드시트에서 복사한 글 → [(줄 번호, 질문 데이터 또는 읽지 못한 이유)]. 빈 줄은 뺌.
+
+    첫 줄에 "질문"이 있으면 제목 이름으로 열을 맞추고, 없으면 질문 + columns(화면에 보이는 항목) + 도서 순서로 봄.
+    """
+    rows = [[c.strip() for c in r] for r in csv.reader(io.StringIO(text.replace("\r\n", "\n")), delimiter="\t")]
+    fields = {label: f for f, label in evaluation.FIELDS.items()}
+    heads, start = ["input", *columns, "book_codes"], 0
+    if rows and "질문" in rows[0]:
+        heads = ["input" if h == "질문" else "book_codes" if h in BOOK_HEADS else fields.get(h, f"?{h}") for h in rows[0]]
+        start = 1
+    out = []
+    for n, row in enumerate(rows[start:], start + 1):
+        if not any(row):
+            continue
+        cells = {h: c for h, c in zip(heads, row) if c}
+        if unknown := [h[1:] or "(빈 제목)" for h in cells if h.startswith("?")]:
+            out.append((n, f"알 수 없는 열입니다: {', '.join(unknown)}"))
+        elif len(row) > len(heads) and any(row[len(heads):]):
+            out.append((n, "열이 더 많습니다."))
+        else:
+            out.append((n, {"input": cells.get("input", ""), "book_codes": re.split(r"[,\s]+", cells.get("book_codes", "")),
+                            "answers": {f: _cell_answers(f, c) for f, c in cells.items() if f in evaluation.FIELDS}}))
+    return out
+
+
+@require_POST
+@admin_api
+def api_eval_bulk(request):
+    """{"text": 복사한 표, "columns": 화면에 보이는 항목}. 잘못된 줄은 건너뛰고 줄 번호와 이유를 돌려줌."""
+    text, columns = request.json.get("text"), request.json.get("columns", [])
+    if not isinstance(text, str) or not isinstance(columns, list) or any(c not in list(evaluation.FIELDS) for c in columns):
+        return _error("잘못된 요청입니다.")
+    try:
+        rows = parse_sheet(text, columns)
+    except csv.Error:
+        return _error("표를 읽지 못했습니다.")
+    if len(rows) > BULK_MAX:
+        return _error(f"한 번에 {BULK_MAX}줄까지 붙여 넣을 수 있습니다.")
+    added, problems = [], []
+    for line, data in rows:
+        try:
+            if isinstance(data, str):
+                raise benchmark.InvalidCase(data)
+            added.append(add_case(data)[0])
+        except benchmark.InvalidCase as exc:
+            problems.append({"line": line, "input": data["input"][:80] if isinstance(data, dict) else "", "reason": str(exc)})
+    ids = _book_ids(added)
+    return JsonResponse({"added": [_case_json(c, ids) for c in added], "problems": problems})
 
 
 @require_http_methods(["PATCH", "DELETE"])
