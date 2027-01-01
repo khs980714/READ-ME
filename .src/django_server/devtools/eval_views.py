@@ -18,7 +18,7 @@ from books.services import book_cards_payload
 from books.services.synonyms import search_term_groups
 from chat.models import ChatMessage
 
-from . import benchmark, conf, eval_runner, evaluation
+from . import benchmark, conf, eval_results, eval_runner, evaluation
 from .models import Area, BenchmarkCase, BenchmarkRun
 from .views import INPUT_MAX, _error, admin_api
 
@@ -318,6 +318,28 @@ def api_eval_settings(request):
         if rules is not None:
             conf.save(conf.EVAL_RULES_KEY, {**conf.eval_settings()[1], **rules}, request.admin_user)
     return JsonResponse(_settings_json())
+
+
+# ── 결과 ──────────────────────────────────────────────────────
+
+def _active_case(case_id: int) -> BenchmarkCase | None:
+    return BenchmarkCase.objects.filter(pk=case_id, role=Area.EVAL, is_active=True).first()
+
+
+@require_GET
+@admin_api
+def api_eval_analysis(request):
+    """모델 비교와 질문별 결과. ?run=<실행 id>면 질문별 결과는 그 모델만."""
+    run = request.GET.get("run", "")
+    return JsonResponse(eval_results.analysis(int(run) if run.isdecimal() else None))
+
+
+@require_GET
+@admin_api
+def api_eval_analysis_case(request, case_id):
+    if (case := _active_case(case_id)) is None:
+        return _error("질문을 찾을 수 없습니다.", 404)
+    return JsonResponse(eval_results.analysis_case(case))
 
 
 # ── 실행 ──────────────────────────────────────────────────────

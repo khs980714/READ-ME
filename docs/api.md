@@ -161,6 +161,7 @@ POST 요청은 모두 CSRF 토큰(`X-CSRFToken` 헤더 또는 폼 필드)이 필
 | POST `/dev/api/eval/cases/` · PATCH·DELETE `…/<id>/` | 질문 추가 · 수정 · 삭제 `{input, answers: {항목: [[같은 말, …], …]}, book_codes}`. PATCH는 보낸 항목만 바꾸고, 삭제는 `is_active: true`로 되돌릴 수 있음 |
 | POST `/dev/api/eval/cases/bulk/` | 스프레드시트에서 복사한 표로 여러 질문 추가 `{text, columns}` → `{added, problems: [{line, input, reason}]}` |
 | GET `/dev/api/eval/books/` | 정답으로 고를 수 있는 도서 (종 단위). `?q=`면 동의어까지 찾은 `ids`만 |
+| GET `/dev/api/eval/analysis/` · `…/<id>/` | 질문 분석 결과: 모델 비교 `models`, 질문별 `cases` (`?run=`이면 그 모델만) · 질문 하나의 모든 응답 `rows`와 정답 밖 값 `extras`. 저장된 응답을 지금 정답으로 채점 |
 | PATCH `/dev/api/eval/settings/` | 채점할 항목과 방식 `{columns, rules: {항목: "all" 또는 "any"}}` |
 | POST `/dev/api/eval/runs/` | 평가 시작(202) `{analyzers, embeddings: [{provider, model}], reps}`. 분석 호출이 300건을 넘으면 409와 `confirm: {calls, seconds}` → `confirmed: true`로 다시 보냄 |
 | POST `/dev/api/eval/runs/<id>/stop/` · `…/resume/` | 중지 · 이어서 실행 (받은 응답은 다시 요청하지 않음) |
